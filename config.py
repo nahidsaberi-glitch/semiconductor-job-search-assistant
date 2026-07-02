@@ -145,8 +145,9 @@ BAY_AREA_TERMS = [
     "bay area", "silicon valley", "san bruno", "south san francisco"
 ]
 
-# Version 3.0 native career connector configuration.
-# These connectors call public company/ATS job feeds directly instead of using Google or SerpAPI.
+# Version 4.2 native/direct company career connector configuration.
+# Workday/SiTime connectors retrieve jobs directly when a stable public feed is available.
+# direct_career_site connectors open the company's official careers/search page directly.
 NATIVE_CAREER_CONNECTORS = {
     "Intel": {
         "type": "workday",
@@ -155,12 +156,10 @@ NATIVE_CAREER_CONNECTORS = {
         "site": "External",
         "site_url": "https://intel.wd1.myworkdayjobs.com/External",
     },
-    "KLA": {
-        "type": "workday",
-        "base_url": "https://kla.wd1.myworkdayjobs.com",
-        "tenant": "kla",
-        "site": "UR",
-        "site_url": "https://kla.wd1.myworkdayjobs.com/UR",
+    "AMD": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.amd.com/",
+        "search_url_template": "https://careers.amd.com/careers-home/jobs?keywords={query}",
     },
     "NVIDIA": {
         "type": "workday",
@@ -169,33 +168,20 @@ NATIVE_CAREER_CONNECTORS = {
         "site": "NVIDIAExternalCareerSite",
         "site_url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite",
     },
-    "Applied Materials": {
-        "type": "workday",
-        "base_url": "https://amat.wd1.myworkdayjobs.com",
-        "tenant": "amat",
-        "site": "External",
-        "site_url": "https://amat.wd1.myworkdayjobs.com/External",
+    "Apple": {
+        "type": "direct_career_site",
+        "site_url": "https://jobs.apple.com/",
+        "search_url_template": "https://jobs.apple.com/en-us/search?search={query}&location=united-states-USA",
     },
-    "Micron": {
-        "type": "workday",
-        "base_url": "https://micron.wd1.myworkdayjobs.com",
-        "tenant": "micron",
-        "site": "External",
-        "site_url": "https://micron.wd1.myworkdayjobs.com/External",
+    "Qualcomm": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.qualcomm.com/",
+        "search_url_template": "https://careers.qualcomm.com/careers?query={query}",
     },
-    "Cisco": {
-        "type": "workday",
-        "base_url": "https://cisco.wd5.myworkdayjobs.com",
-        "tenant": "cisco",
-        "site": "Cisco_Careers",
-        "site_url": "https://cisco.wd5.myworkdayjobs.com/Cisco_Careers",
-    },
-    "Cadence": {
-        "type": "workday",
-        "base_url": "https://cadence.wd1.myworkdayjobs.com",
-        "tenant": "cadence",
-        "site": "External_Careers",
-        "site_url": "https://cadence.wd1.myworkdayjobs.com/External_Careers",
+    "Broadcom": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.broadcom.com/",
+        "search_url_template": "https://careers.broadcom.com/jobs/search?query={query}",
     },
     "Marvell": {
         "type": "workday",
@@ -204,6 +190,64 @@ NATIVE_CAREER_CONNECTORS = {
         "site": "MarvellCareers",
         "site_url": "https://marvell.wd1.myworkdayjobs.com/MarvellCareers",
     },
+    "Cisco": {
+        "type": "workday",
+        "base_url": "https://cisco.wd5.myworkdayjobs.com",
+        "tenant": "cisco",
+        "site": "Cisco_Careers",
+        "site_url": "https://cisco.wd5.myworkdayjobs.com/Cisco_Careers",
+    },
+    "Micron": {
+        "type": "workday",
+        "base_url": "https://micron.wd1.myworkdayjobs.com",
+        "tenant": "micron",
+        "site": "External",
+        "site_url": "https://micron.wd1.myworkdayjobs.com/External",
+    },
+    "Western Digital": {
+        "type": "direct_career_site",
+        "site_url": "https://jobs.westerndigital.com/",
+        "search_url_template": "https://jobs.westerndigital.com/search/?q={query}",
+    },
+    "Seagate": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.seagate.com/",
+        "search_url_template": "https://careers.seagate.com/search/?q={query}",
+    },
+    "Texas Instruments": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.ti.com/",
+        "search_url_template": "https://careers.ti.com/search-jobs/{query}/",
+    },
+    "Analog Devices": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.analog.com/",
+        "search_url_template": "https://careers.analog.com/en/search-jobs?keywords={query}",
+    },
+    "Skyworks Solutions": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.skyworksinc.com/",
+        "search_url_template": "https://careers.skyworksinc.com/search/?q={query}",
+    },
+    "Qorvo": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.qorvo.com/",
+        "search_url_template": "https://careers.qorvo.com/search/?q={query}",
+    },
+    "NXP Semiconductors": {
+        "type": "direct_career_site",
+        "site_url": "https://www.nxp.com/company/about-nxp/careers",
+    },
+    "onsemi": {
+        "type": "direct_career_site",
+        "site_url": "https://www.onsemi.com/company/careers",
+        "search_url_template": "https://www.onsemi.com/careers/job-search?keyword={query}",
+    },
+    "Infineon": {
+        "type": "direct_career_site",
+        "site_url": "https://www.infineon.com/careers",
+        "search_url_template": "https://www.infineon.com/cms/en/careers/jobsearch/jobsearch/?query={query}",
+    },
     "GlobalFoundries": {
         "type": "workday",
         "base_url": "https://globalfoundries.wd1.myworkdayjobs.com",
@@ -211,8 +255,82 @@ NATIVE_CAREER_CONNECTORS = {
         "site": "External",
         "site_url": "https://globalfoundries.wd1.myworkdayjobs.com/External",
     },
+    "Tower Semiconductor": {
+        "type": "direct_career_site",
+        "site_url": "https://towersemi.com/careers/",
+    },
+    "TSMC": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.tsmc.com/",
+    },
+    "Applied Materials": {
+        "type": "workday",
+        "base_url": "https://amat.wd1.myworkdayjobs.com",
+        "tenant": "amat",
+        "site": "External",
+        "site_url": "https://amat.wd1.myworkdayjobs.com/External",
+    },
+    "Lam Research": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.lamresearch.com/",
+        "search_url_template": "https://careers.lamresearch.com/search/?q={query}",
+    },
+    "KLA": {
+        "type": "workday",
+        "base_url": "https://kla.wd1.myworkdayjobs.com",
+        "tenant": "kla",
+        "site": "UR",
+        "site_url": "https://kla.wd1.myworkdayjobs.com/UR",
+    },
+    "ASML": {
+        "type": "direct_career_site",
+        "site_url": "https://www.asml.com/en/careers",
+        "search_url_template": "https://www.asml.com/en/careers/find-your-job?query={query}",
+    },
+    "Advantest": {
+        "type": "direct_career_site",
+        "site_url": "https://www.advantest.com/careers/",
+    },
+    "Teradyne": {
+        "type": "direct_career_site",
+        "site_url": "https://www.teradyne.com/careers/",
+    },
+    "Keysight": {
+        "type": "direct_career_site",
+        "site_url": "https://jobs.keysight.com/",
+        "search_url_template": "https://jobs.keysight.com/go/Search-Jobs/3982500/?q={query}",
+    },
+    "Cadence": {
+        "type": "workday",
+        "base_url": "https://cadence.wd1.myworkdayjobs.com",
+        "tenant": "cadence",
+        "site": "External_Careers",
+        "site_url": "https://cadence.wd1.myworkdayjobs.com/External_Careers",
+    },
+    "Synopsys": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.synopsys.com/",
+        "search_url_template": "https://careers.synopsys.com/search-jobs/{query}",
+    },
     "SiTime": {
         "type": "sitime_site",
         "url": "https://www.sitime.com/job-listings",
+    },
+    "Bosch": {
+        "type": "direct_career_site",
+        "site_url": "https://www.bosch.com/careers/",
+        "search_url_template": "https://www.bosch.com/careers/job-offers/?query={query}",
+    },
+    "Astera Labs": {
+        "type": "direct_career_site",
+        "site_url": "https://www.asteralabs.com/careers/",
+    },
+    "Ayar Labs": {
+        "type": "direct_career_site",
+        "site_url": "https://www.ayar.com/careers/",
+    },
+    "Rambus": {
+        "type": "direct_career_site",
+        "site_url": "https://www.rambus.com/careers/",
     },
 }

@@ -5,7 +5,7 @@ from config import TARGET_COMPANIES, CAREER_PATHS
 from export.excel import to_excel_bytes
 from job_sources.adzuna import search_adzuna, normalize_adzuna_job
 from job_sources.queries import build_queries, make_search_links, make_google_site_search_links
-from career_connectors.native import search_native_company, companies_with_native_connectors
+from career_connectors.native import search_native_company, companies_with_native_connectors, should_search_company_query
 from resume.parser import extract_resume_text
 from resume.scorer import add_scores, has_excluded_keywords, is_bay_area
 from utils.secrets import get_secret
@@ -14,7 +14,7 @@ from utils.parallel import run_parallel
 st.set_page_config(page_title="Semiconductor Career Assistant", page_icon="🔎", layout="wide")
 
 st.title("🔎 Semiconductor Career Assistant")
-st.caption("Version 3.1 — Native Career Connectors + optional Adzuna search. No SerpAPI needed.")
+st.caption("Version 4.2 — Direct company career search for all target companies + optional Adzuna. No SerpAPI needed.")
 
 with st.sidebar:
     st.header("Search Setup")
@@ -134,7 +134,12 @@ with tab1:
 
                 # Step 1 upgrade: search native company feeds in parallel.
                 if use_company_sites:
-                    native_tasks = [(company, query) for query in queries for company in selected_companies]
+                    native_tasks = [
+                        (company, query)
+                        for query in queries
+                        for company in selected_companies
+                        if should_search_company_query(company, query)
+                    ]
 
                     def _update_native_progress(completed, total, task):
                         progress_text.write(f"Searching official company feeds... {completed}/{total}")
@@ -179,10 +184,12 @@ with tab1:
             if not scored_jobs:
                 st.warning("No jobs found. Try fewer filters, broader location, or another source.")
             else:
+                before_dedupe = len(scored_jobs)
                 df = pd.DataFrame(scored_jobs).drop_duplicates(subset=["title", "company", "location", "apply_link"])
+                duplicates_removed = before_dedupe - len(df)
                 df = df.sort_values(by="final_score", ascending=False)
 
-                st.success(f"Found {len(df)} unique jobs after filters.")
+                st.success(f"Found {len(df)} unique results after filters. Removed {duplicates_removed} duplicates.")
                 display_cols = [
                     "final_score", "base_match_score", "company_boost", "source",
                     "title", "company", "location", "work_mode", "bay_area_match",
