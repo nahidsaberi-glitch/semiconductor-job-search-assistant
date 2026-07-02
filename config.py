@@ -169,16 +169,50 @@ NATIVE_CAREER_CONNECTORS = {
         "site": "NVIDIAExternalCareerSite",
         "site_url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite",
     },
+    "Applied Materials": {
+        "type": "workday",
+        "base_url": "https://amat.wd1.myworkdayjobs.com",
+        "tenant": "amat",
+        "site": "External",
+        "site_url": "https://amat.wd1.myworkdayjobs.com/External",
+    },
+    "Micron": {
+        "type": "workday",
+        "base_url": "https://micron.wd1.myworkdayjobs.com",
+        "tenant": "micron",
+        "site": "External",
+        "site_url": "https://micron.wd1.myworkdayjobs.com/External",
+    },
+    "Cisco": {
+        "type": "workday",
+        "base_url": "https://cisco.wd5.myworkdayjobs.com",
+        "tenant": "cisco",
+        "site": "Cisco_Careers",
+        "site_url": "https://cisco.wd5.myworkdayjobs.com/Cisco_Careers",
+    },
+    "Cadence": {
+        "type": "workday",
+        "base_url": "https://cadence.wd1.myworkdayjobs.com",
+        "tenant": "cadence",
+        "site": "External_Careers",
+        "site_url": "https://cadence.wd1.myworkdayjobs.com/External_Careers",
+    },
+    "Marvell": {
+        "type": "workday",
+        "base_url": "https://marvell.wd1.myworkdayjobs.com",
+        "tenant": "marvell",
+        "site": "MarvellCareers",
+        "site_url": "https://marvell.wd1.myworkdayjobs.com/MarvellCareers",
+    },
+    "GlobalFoundries": {
+        "type": "workday",
+        "base_url": "https://globalfoundries.wd1.myworkdayjobs.com",
+        "tenant": "globalfoundries",
+        "site": "External",
+        "site_url": "https://globalfoundries.wd1.myworkdayjobs.com/External",
+    },
     "SiTime": {
         "type": "sitime_site",
         "url": "https://www.sitime.com/job-listings",
     },
-    # Ready to enable after endpoint verification:
-    # "AMD": {
-    #     "type": "workday",
-    #     "base_url": "https://amd.wd5.myworkdayjobs.com",
-    #     "tenant": "amd",
-    #     "site": "Careers",
-    #     "site_url": "https://amd.wd5.myworkdayjobs.com/Careers",
-    # },
 }
