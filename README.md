@@ -1,76 +1,21 @@
-# Semiconductor Career Assistant
+# v4.3 Real ATS Posting Update
 
-Version 3.1 now uses **Native Career Connectors** instead of SerpAPI/Google site search.
+Replace these files in your project:
 
-## What changed in v3.0
+- `career_connectors/workday.py`
+- `career_connectors/direct_site.py`
+- `resume/scorer.py`
 
-- Removed the SerpAPI dependency for company career-site search.
-- Added direct native connector architecture:
-  - `career_connectors/workday.py`
-  - `career_connectors/greenhouse.py`
-  - `career_connectors/lever.py`
-  - `career_connectors/sitime.py`
-  - `career_connectors/native.py`
-- Added connector mapping in `config.py` under `NATIVE_CAREER_CONNECTORS`.
-- First enabled companies:
-  - Intel — Workday
-  - KLA — Workday
-  - NVIDIA — Workday
-  - SiTime — SiTime public job listing page
+What this update changes:
 
-## Install
+- Workday connector now fetches real Workday job postings with paging.
+- Workday connector attempts to fetch job-detail JSON for better descriptions and apply links.
+- Direct company career search links are still kept as fallbacks, but they are clearly labeled as links, not jobs.
+- Direct search-link fallback rows are score-capped so they do not outrank real job postings.
 
-```bash
-pip install -r requirements.txt
-```
+After copying files:
 
-## Run
-
-```bash
-streamlit run app.py
-```
-
-## Optional Adzuna source
-
-Adzuna is still supported as an optional broad job board source. Add these to Streamlit secrets only if you want Adzuna:
-
-```toml
-ADZUNA_APP_ID = "your_id"
-ADZUNA_APP_KEY = "your_key"
-```
-
-Native career connectors do **not** need SerpAPI and do **not** need a Google search API key. If you still see a SERPAPI_KEY message, you are running the old extracted folder; delete it and extract this v3.1 zip into a new folder.
-
-## Adding another company
-
-Add an entry to `NATIVE_CAREER_CONNECTORS` in `config.py`.
-
-Example Workday company:
-
-```python
-"Company Name": {
-    "type": "workday",
-    "base_url": "https://company.wd1.myworkdayjobs.com",
-    "tenant": "company",
-    "site": "External",
-    "site_url": "https://company.wd1.myworkdayjobs.com/External",
-}
-```
-
-Example Greenhouse company:
-
-```python
-"Company Name": {
-    "type": "greenhouse",
-    "board_token": "companytoken",
-}
-```
-
-Example Lever company:
-
-```python
-"Company Name": {
-    "type": "lever",
-    "account": "companyaccount",
-}
-```
+1. Commit: `Add real Workday ATS fetching`
+2. Push origin
+3. Reboot Streamlit
+4. Test with Intel, KLA, Applied Materials, Micron, Cadence, NVIDIA.

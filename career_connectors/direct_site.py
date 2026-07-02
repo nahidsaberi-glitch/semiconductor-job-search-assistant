@@ -4,13 +4,6 @@ from urllib.parse import quote_plus
 
 
 def _build_search_url(config: dict, query: str, location: str = "") -> str:
-    """Build a direct official-career-site search URL.
-
-    This connector intentionally does not use Google, SerpAPI, or job-board APIs.
-    It gives the user a direct route into each company's official careers site.
-    If a company has a known search URL pattern, we use it. Otherwise we fall
-    back to the official careers landing page.
-    """
     site_url = config.get("site_url") or config.get("url") or config.get("career_url") or ""
     template = config.get("search_url_template")
     if template:
@@ -24,12 +17,11 @@ def _build_search_url(config: dict, query: str, location: str = "") -> str:
 
 
 def search_direct_career_site(company: str, config: dict, query: str, location: str = "", limit: int = 20) -> list[dict]:
-    """Return a direct official-company-career-site search result.
+    """Return a direct official company-career-site search link.
 
-    Some target companies do not expose a stable public ATS JSON feed that we
-    can safely query from Streamlit. For those companies, this connector still
-    keeps the workflow direct-to-company by creating a ranked result that opens
-    the official company careers/search page.
+    This is a fallback for companies whose ATS does not expose a stable public
+    JSON feed yet. It is intentionally marked as a career search link, not a job
+    posting, so it will not outrank real postings from Workday/Greenhouse/Lever.
     """
     query = (query or "").strip()
     location = (location or "").strip()
@@ -37,28 +29,18 @@ def search_direct_career_site(company: str, config: dict, query: str, location: 
     if not url:
         return []
 
-    title = f"Search {company} careers"
-    if query:
-        title = f"Search {company}: {query}"
-
-    description_parts = [
-        f"Direct official career-site search for {company}.",
-        "Open the apply link to view current postings directly on the company career site.",
-    ]
-    if query:
-        description_parts.append(f"Search focus: {query}.")
-    if location:
-        description_parts.append(f"Preferred location: {location}.")
-
     return [{
-        "source": "Direct Company Career Site",
+        "source": "Official Career Search Link",
         "source_query": query,
-        "title": title,
+        "title": f"Open {company} career search",
         "company": company,
         "location": location,
-        "description": " ".join(description_parts),
+        "description": (
+            f"Official {company} careers page. Use the apply link to view current postings directly on the company site."
+        ),
         "apply_link": url,
         "created": "",
         "salary_min": "",
         "salary_max": "",
+        "result_type": "career_search_link",
     }]

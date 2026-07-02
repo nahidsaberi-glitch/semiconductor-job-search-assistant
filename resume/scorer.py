@@ -58,10 +58,22 @@ def add_scores(job: dict, resume_text: str, selected_paths: list[str], custom_ke
     job_text = f"{job['title']} {job['company']} {job['location']} {job['description']}"
     base_score, matched, missing = keyword_score(resume_text, job_text, selected_paths, custom_keywords)
     boost, boosted_company = company_boost(job["company"], job["title"], job["description"])
+
+    # Direct career-search links are useful fallbacks, but they are not actual
+    # job postings. Keep them visible while preventing them from outranking real
+    # ATS postings just because the query text contains strong keywords.
+    if job.get("result_type") == "career_search_link":
+        base_score = 0
+        matched = []
+        missing = []
+        final_score = min(45, boost + 20)
+    else:
+        final_score = min(100, base_score + boost)
+
     job["base_match_score"] = base_score
     job["company_boost"] = boost
     job["boosted_company"] = boosted_company
-    job["final_score"] = min(100, base_score + boost)
+    job["final_score"] = final_score
     job["work_mode"] = work_mode_from_text(job_text)
     job["bay_area_match"] = "Yes" if is_bay_area(job["location"], job["description"]) else "No"
     job["matched_keywords"] = ", ".join(matched[:15])
