@@ -11,6 +11,91 @@ from resume.scorer import add_scores, has_excluded_keywords, is_bay_area
 from utils.secrets import get_secret
 from utils.parallel import run_parallel
 
+# Company-name aliases used to keep results intuitive when a target company is selected.
+# Example: selecting "Intel" should keep "Intel Corporation" and Adzuna rows whose
+# company field is "Intel", but it should hide unrelated companies such as Omnivision.
+COMPANY_ALIASES = {
+    "Intel": ["intel", "intel corporation"],
+    "AMD": ["amd", "advanced micro devices"],
+    "NVIDIA": ["nvidia", "nvidia corp", "nvidia corporation"],
+    "Apple": ["apple", "apple inc"],
+    "KLA": ["kla", "kla corporation", "kla-tencor", "kla tencor"],
+    "Applied Materials": ["applied materials", "amat"],
+    "Lam Research": ["lam research", "lam"],
+    "SiTime": ["sitime"],
+    "Micron": ["micron", "micron technology"],
+    "Texas Instruments": ["texas instruments", "texas instruments incorporated", "ti"],
+    "Advantest": ["advantest"],
+    "Teradyne": ["teradyne"],
+    "Cadence": ["cadence", "cadence design systems"],
+    "Synopsys": ["synopsys"],
+    "Keysight": ["keysight", "keysight technologies"],
+    "Cisco": ["cisco", "cisco systems"],
+    "Marvell": ["marvell", "marvell technology"],
+    "GlobalFoundries": ["globalfoundries", "global foundries"],
+    "Qualcomm": ["qualcomm"],
+    "Broadcom": ["broadcom"],
+    "Western Digital": ["western digital", "sandisk", "wd"],
+    "Seagate": ["seagate"],
+    "Analog Devices": ["analog devices", "adi"],
+    "Skyworks Solutions": ["skyworks", "skyworks solutions"],
+    "Qorvo": ["qorvo"],
+    "NXP Semiconductors": ["nxp", "nxp semiconductors"],
+    "onsemi": ["onsemi", "on semiconductor"],
+    "Infineon": ["infineon"],
+    "Tower Semiconductor": ["tower semiconductor", "tower semi"],
+    "TSMC": ["tsmc"],
+    "ASML": ["asml"],
+    "Bosch": ["bosch"],
+    "Astera Labs": ["astera", "astera labs"],
+    "Ayar Labs": ["ayar", "ayar labs"],
+    "Rambus": ["rambus"],
+}
+
+
+def _normalize_company_name(value: str) -> str:
+    return " ".join(str(value or "").lower().replace(".", " ").replace(",", " ").split())
+
+
+def _selected_company_aliases(selected_companies: list[str]) -> set[str]:
+    aliases = set()
+    for company in selected_companies:
+        aliases.add(_normalize_company_name(company))
+        for alias in COMPANY_ALIASES.get(company, []):
+            aliases.add(_normalize_company_name(alias))
+    return {a for a in aliases if a}
+
+
+def matches_selected_company(job: dict, selected_companies: list[str]) -> bool:
+    """Return True when a job belongs to one of the selected target companies.
+
+    This is intentionally applied to Adzuna results too. If the user selects Intel,
+    they expect Intel-only results, not every Adzuna job that matched the keywords.
+    Native/direct connector rows are already tied to the selected company, but this
+    extra check also protects against noisy provider results.
+    """
+    if not selected_companies:
+        return True
+
+    company_text = _normalize_company_name(job.get("company", ""))
+    title_text = _normalize_company_name(job.get("title", ""))
+    description_text = _normalize_company_name(job.get("description", ""))
+    source_query_text = _normalize_company_name(job.get("source_query", ""))
+    aliases = _selected_company_aliases(selected_companies)
+
+    # Direct career-search placeholder rows often have the target company in the
+    # source_query/title, even if the company field is sparse. Real ATS rows should
+    # match in the company field first.
+    return any(
+        alias == company_text
+        or alias in company_text
+        or company_text in alias
+        or alias in source_query_text
+        or alias in title_text[:80]
+        or alias in description_text[:200]
+        for alias in aliases
+    )
+
 st.set_page_config(page_title="Semiconductor Career Assistant", page_icon="🔎", layout="wide")
 
 st.title("🔎 Semiconductor Career Assistant")
@@ -169,7 +254,12 @@ with tab1:
                         st.caption(f"{len(search_errors) - 25} more warnings hidden.")
 
             scored_jobs = []
+            company_filtered_removed = 0
             for job in all_jobs:
+                if selected_companies and not matches_selected_company(job, selected_companies):
+                    company_filtered_removed += 1
+                    continue
+
                 job_text = f"{job['title']} {job['company']} {job['location']} {job['description']}"
                 if has_excluded_keywords(job_text, exclude_keywords):
                     continue
@@ -189,7 +279,16 @@ with tab1:
                 duplicates_removed = before_dedupe - len(df)
                 df = df.sort_values(by="final_score", ascending=False)
 
-                st.success(f"Found {len(df)} unique results after filters. Removed {duplicates_removed} duplicates.")
+                company_filter_msg = (
+                    f" Removed {company_filtered_removed} results from non-selected companies."
+                    if selected_companies and company_filtered_removed
+                    else ""
+                )
+                st.success(
+                    f"Found {len(df)} unique results after filters. "
+                    f"Removed {duplicates_removed} duplicates."
+                    f"{company_filter_msg}"
+                )
                 display_cols = [
                     "final_score", "base_match_score", "company_boost", "source",
                     "title", "company", "location", "work_mode", "bay_area_match",
