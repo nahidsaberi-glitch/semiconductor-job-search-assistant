@@ -1,5 +1,77 @@
+from datetime import datetime, timezone
+import re
+
 from config import CAREER_PATHS, COMPANY_BOOSTS, BAY_AREA_TERMS
 from utils.text import clean_text, split_keywords
+
+
+BAY_AREA_LOCATION_BONUS = {
+    "san jose": 30,
+    "santa clara": 30,
+    "sunnyvale": 28,
+    "milpitas": 28,
+    "mountain view": 25,
+    "cupertino": 25,
+    "palo alto": 24,
+    "fremont": 20,
+    "redwood city": 20,
+    "menlo park": 20,
+    "san mateo": 18,
+    "bay area": 15,
+    "silicon valley": 15,
+    "california": 10,
+    "ca": 8,
+    "united states": 5,
+    "us": 5,
+    "usa": 5,
+}
+
+INTEL_EXPERIENCE_TERMS = [
+    "intel", "xeon", "scan", "scan logic", "atpg", "tatpg", "mbist", "jtag",
+    "wafer sort", "sort", "hdmt", "yield", "dppm", "prq", "debug", "silicon debug",
+    "product development", "product engineer", "test cost", "pattern reduction",
+]
+
+DFT_TEST_PRODUCT_TERMS = [
+    "dft", "scan", "atpg", "tatpg", "mbist", "lbist", "jtag", "ijtag",
+    "wafer sort", "ate", "test engineer", "test development", "product engineer",
+    "product development engineer", "yield engineer", "validation engineer",
+    "silicon validation", "post-silicon", "failure analysis", "reliability",
+    "npi", "manufacturing",
+]
+
+PYTHON_JMP_SQL_TERMS = [
+    "python", "sql", "jmp", "data analysis", "automation", "pandas",
+    "dashboard", "yield analysis", "statistical analysis", "spc",
+]
+
+SENIOR_POSITIVE_TERMS = [
+    "senior", "sr.", "sr ", "staff", "principal", "lead", "experienced",
+]
+
+SENIOR_NEGATIVE_TERMS = [
+    "intern", "internship", "student", "graduate", "new college grad",
+    "new grad", "entry level", "entry-level", "junior", "co-op", "coop",
+]
+
+DIRECT_SOURCE_TERMS = [
+    "native career connector", "workday", "greenhouse", "lever", "official",
+]
+
+
+def default_ranking_preferences() -> dict:
+    """Default ranking profile optimized for semiconductor product/test roles."""
+    return {
+        "bay_area_first": True,
+        "intel_experience_weighting": True,
+        "dft_test_product_boost": True,
+        "python_jmp_sql_boost": True,
+        "senior_level_preference": True,
+        "recent_postings_boost": False,
+        "direct_company_jobs_first": True,
+        "location_weight": "Medium",
+    }
+
 
 def build_keywords(selected_paths: list[str], custom_keywords: str) -> list[str]:
     keywords = []
@@ -7,6 +79,7 @@ def build_keywords(selected_paths: list[str], custom_keywords: str) -> list[str]
         keywords.extend(CAREER_PATHS.get(path, []))
     keywords.extend(split_keywords(custom_keywords))
     return list(dict.fromkeys([k for k in keywords if k]))
+
 
 def keyword_score(resume_text: str, job_text: str, selected_paths: list[str], custom_keywords: str):
     resume = clean_text(resume_text)
@@ -28,12 +101,14 @@ def keyword_score(resume_text: str, job_text: str, selected_paths: list[str], cu
     score = int(100 * len(matched) / max(1, len(matched) + len(missing)))
     return score, matched, missing
 
+
 def company_boost(company: str, title: str = "", description: str = ""):
     text = clean_text(f"{company} {title} {description}")
     for target, boost in COMPANY_BOOSTS.items():
         if target in text:
             return boost, target.title()
     return 0, ""
+
 
 def work_mode_from_text(job_text: str) -> str:
     text = clean_text(job_text)
@@ -45,19 +120,160 @@ def work_mode_from_text(job_text: str) -> str:
         return "Onsite"
     return "Not specified"
 
+
 def is_bay_area(location: str, description: str = "") -> bool:
     text = clean_text(location + " " + description)
     return any(term in text for term in BAY_AREA_TERMS)
+
 
 def has_excluded_keywords(job_text: str, exclude_keywords: str) -> bool:
     text = clean_text(job_text)
     excluded = split_keywords(exclude_keywords)
     return any(clean_text(word) in text for word in excluded)
 
-def add_scores(job: dict, resume_text: str, selected_paths: list[str], custom_keywords: str) -> dict:
+
+def _contains_any(text: str, terms: list[str]) -> bool:
+    clean = clean_text(text)
+    return any(clean_text(term) in clean for term in terms)
+
+
+def _matched_terms(text: str, terms: list[str], limit: int = 8) -> list[str]:
+    clean = clean_text(text)
+    found = []
+    for term in terms:
+        if clean_text(term) in clean and term not in found:
+            found.append(term)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def _bay_area_preference_bonus(location: str, description: str, weight: str = "Medium") -> tuple[int, str]:
+    text = clean_text(f"{location} {description}")
+    best_bonus = 0
+    best_reason = ""
+
+    for term, bonus in BAY_AREA_LOCATION_BONUS.items():
+        if term in text and bonus > best_bonus:
+            best_bonus = bonus
+            best_reason = term.title()
+
+    if weight == "Low":
+        best_bonus = int(best_bonus * 0.6)
+    elif weight == "High":
+        best_bonus = int(best_bonus * 1.25)
+
+    return min(best_bonus, 35), best_reason
+
+
+def _recent_posting_bonus(job: dict) -> tuple[int, str]:
+    """Return a freshness bonus if the source provides a recognizable date.
+
+    Many ATS/search sources do not provide posting dates. In those cases, this
+    preference safely has no effect.
+    """
+    raw = str(job.get("created") or job.get("posted_date") or job.get("date_posted") or "").strip()
+    if not raw:
+        return 0, ""
+
+    # Handle common ISO-ish date formats.
+    parsed = None
+    for candidate in [raw, raw[:10]]:
+        try:
+            parsed = datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+            break
+        except Exception:
+            pass
+
+    if not parsed:
+        return 0, ""
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+
+    age_days = (datetime.now(timezone.utc) - parsed).days
+    if age_days <= 7:
+        return 12, "posted within 7 days"
+    if age_days <= 14:
+        return 8, "posted within 14 days"
+    if age_days <= 30:
+        return 4, "posted within 30 days"
+    return 0, ""
+
+
+def _preference_adjustments(job: dict, job_text: str, preferences: dict | None) -> tuple[int, list[str]]:
+    prefs = default_ranking_preferences()
+    if preferences:
+        prefs.update(preferences)
+
+    total_bonus = 0
+    reasons = []
+
+    if prefs.get("bay_area_first"):
+        bonus, reason = _bay_area_preference_bonus(
+            str(job.get("location", "")),
+            str(job.get("description", "")),
+            prefs.get("location_weight", "Medium"),
+        )
+        if bonus:
+            total_bonus += bonus
+            reasons.append(f"+{bonus} Bay Area/location match ({reason})")
+
+    if prefs.get("intel_experience_weighting"):
+        terms = _matched_terms(job_text, INTEL_EXPERIENCE_TERMS)
+        if terms:
+            bonus = min(18, 5 + 2 * len(terms))
+            total_bonus += bonus
+            reasons.append(f"+{bonus} Intel-like experience match ({', '.join(terms[:5])})")
+
+    if prefs.get("dft_test_product_boost"):
+        terms = _matched_terms(job_text, DFT_TEST_PRODUCT_TERMS)
+        if terms:
+            bonus = min(20, 5 + 2 * len(terms))
+            total_bonus += bonus
+            reasons.append(f"+{bonus} DFT/Test/Product match ({', '.join(terms[:5])})")
+
+    if prefs.get("python_jmp_sql_boost"):
+        terms = _matched_terms(job_text, PYTHON_JMP_SQL_TERMS)
+        if terms:
+            bonus = min(12, 4 + 2 * len(terms))
+            total_bonus += bonus
+            reasons.append(f"+{bonus} Python/JMP/SQL/data match ({', '.join(terms[:5])})")
+
+    if prefs.get("senior_level_preference"):
+        if _contains_any(job_text, SENIOR_POSITIVE_TERMS):
+            total_bonus += 8
+            reasons.append("+8 Senior/staff-level title match")
+        if _contains_any(job_text, SENIOR_NEGATIVE_TERMS):
+            total_bonus -= 20
+            reasons.append("-20 Student/intern/entry-level penalty")
+
+    if prefs.get("recent_postings_boost"):
+        bonus, reason = _recent_posting_bonus(job)
+        if bonus:
+            total_bonus += bonus
+            reasons.append(f"+{bonus} Recent posting ({reason})")
+
+    if prefs.get("direct_company_jobs_first"):
+        source = clean_text(str(job.get("source", "")))
+        if any(term in source for term in DIRECT_SOURCE_TERMS):
+            total_bonus += 8
+            reasons.append("+8 Official/native company source")
+
+    return total_bonus, reasons
+
+
+def add_scores(
+    job: dict,
+    resume_text: str,
+    selected_paths: list[str],
+    custom_keywords: str,
+    ranking_preferences: dict | None = None,
+) -> dict:
     job_text = f"{job['title']} {job['company']} {job['location']} {job['description']}"
     base_score, matched, missing = keyword_score(resume_text, job_text, selected_paths, custom_keywords)
     boost, boosted_company = company_boost(job["company"], job["title"], job["description"])
+    preference_bonus, score_reasons = _preference_adjustments(job, job_text, ranking_preferences)
 
     # Direct career-search links are useful fallbacks, but they are not actual
     # job postings. Keep them visible while preventing them from outranking real
@@ -66,14 +282,24 @@ def add_scores(job: dict, resume_text: str, selected_paths: list[str], custom_ke
         base_score = 0
         matched = []
         missing = []
-        final_score = min(45, boost + 20)
+        final_score = min(45, boost + 20 + max(0, preference_bonus // 3))
     else:
-        final_score = min(100, base_score + boost)
+        final_score = max(0, min(100, base_score + boost + preference_bonus))
+
+    reason_parts = []
+    reason_parts.append(f"Base resume/keyword match: {base_score}")
+    if boost:
+        reason_parts.append(f"+{boost} Company preference ({boosted_company})")
+    reason_parts.extend(score_reasons)
+    if final_score == 100:
+        reason_parts.append("Capped at 100")
 
     job["base_match_score"] = base_score
     job["company_boost"] = boost
+    job["preference_bonus"] = preference_bonus
     job["boosted_company"] = boosted_company
     job["final_score"] = final_score
+    job["score_explanation"] = " | ".join(reason_parts)
     job["work_mode"] = work_mode_from_text(job_text)
     job["bay_area_match"] = "Yes" if is_bay_area(job["location"], job["description"]) else "No"
     job["matched_keywords"] = ", ".join(matched[:15])

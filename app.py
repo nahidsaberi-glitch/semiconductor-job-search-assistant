@@ -99,7 +99,7 @@ def matches_selected_company(job: dict, selected_companies: list[str]) -> bool:
 st.set_page_config(page_title="Semiconductor Career Assistant", page_icon="🔎", layout="wide")
 
 st.title("🔎 Semiconductor Career Assistant")
-st.caption("Version 4.2 — Direct company career search for all target companies + optional Adzuna. No SerpAPI needed.")
+st.caption("Version 5.0 — Personalized ranking preferences + direct company career search. No SerpAPI needed.")
 
 with st.sidebar:
     st.header("Search Setup")
@@ -147,6 +147,33 @@ with st.sidebar:
     bay_area_only = st.checkbox("Bay Area only", value=False)
     remote_only = st.checkbox("Remote only", value=False)
     hybrid_only = st.checkbox("Hybrid only", value=False)
+
+    st.subheader("Ranking Preferences")
+    st.caption("Choose what should rise to the top. These are ranking boosts, not hard filters.")
+    prefer_bay_area_first = st.checkbox("Bay Area first", value=True)
+    location_weight = st.select_slider(
+        "Bay Area/location weight",
+        options=["Low", "Medium", "High"],
+        value="Medium",
+        help="High strongly pushes Bay Area and California jobs above international roles."
+    )
+    prefer_intel_experience = st.checkbox("Intel experience weighting", value=True)
+    prefer_dft_test_product = st.checkbox("DFT/Test/Product Engineering boost", value=True)
+    prefer_python_jmp_sql = st.checkbox("Python/JMP/SQL boost", value=True)
+    prefer_senior_level = st.checkbox("Senior-level preference, not internships", value=True)
+    prefer_recent_postings = st.checkbox("Recent postings ranked higher, if date is available", value=False)
+    prefer_direct_company_jobs = st.checkbox("Official company jobs first", value=True)
+
+    ranking_preferences = {
+        "bay_area_first": prefer_bay_area_first,
+        "location_weight": location_weight,
+        "intel_experience_weighting": prefer_intel_experience,
+        "dft_test_product_boost": prefer_dft_test_product,
+        "python_jmp_sql_boost": prefer_python_jmp_sql,
+        "senior_level_preference": prefer_senior_level,
+        "recent_postings_boost": prefer_recent_postings,
+        "direct_company_jobs_first": prefer_direct_company_jobs,
+    }
 
     st.subheader("Search controls")
     include_company_queries = st.checkbox("Include company-specific searches", value=True)
@@ -269,7 +296,7 @@ with tab1:
                     continue
                 if hybrid_only and "hybrid" not in job_text.lower():
                     continue
-                scored_jobs.append(add_scores(job, resume_text, selected_paths, custom_keywords))
+                scored_jobs.append(add_scores(job, resume_text, selected_paths, custom_keywords, ranking_preferences))
 
             if not scored_jobs:
                 st.warning("No jobs found. Try fewer filters, broader location, or another source.")
@@ -290,10 +317,10 @@ with tab1:
                     f"{company_filter_msg}"
                 )
                 display_cols = [
-                    "final_score", "base_match_score", "company_boost", "source",
+                    "final_score", "base_match_score", "company_boost", "preference_bonus", "source",
                     "title", "company", "location", "work_mode", "bay_area_match",
                     "source_query", "matched_keywords", "missing_keywords",
-                    "apply_link", "status", "notes"
+                    "score_explanation", "apply_link", "status", "notes"
                 ]
                 st.dataframe(df[display_cols], use_container_width=True, hide_index=True)
 
@@ -315,6 +342,7 @@ with tab1:
                     with st.expander(f"{row['final_score']}% — {row['title']} — {row['company']}"):
                         st.write(f"**Source:** {row['source']}")
                         st.write(f"**Location:** {row['location']}")
+                        st.write(f"**Why this score:** {row.get('score_explanation', '')}")
                         st.write(f"**Work mode:** {row['work_mode']}")
                         st.write(f"**Source query:** {row['source_query']}")
                         st.write(f"**Matched keywords:** {row['matched_keywords']}")
