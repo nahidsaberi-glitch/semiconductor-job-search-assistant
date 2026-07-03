@@ -163,6 +163,11 @@ with st.sidebar:
     prefer_senior_level = st.checkbox("Senior-level preference, not internships", value=True)
     prefer_recent_postings = st.checkbox("Recent postings ranked higher, if date is available", value=False)
     prefer_direct_company_jobs = st.checkbox("Official company jobs first", value=True)
+    advanced_results_view = st.checkbox(
+        "Advanced results view",
+        value=False,
+        help="Show raw score, boosts, missing keywords, and score explanation columns."
+    )
 
     ranking_preferences = {
         "bay_area_first": prefer_bay_area_first,
@@ -328,13 +333,42 @@ with tab1:
                     f"Removed {duplicates_removed} duplicates."
                     f"{company_filter_msg}"
                 )
-                display_cols = [
-                    "final_score", "raw_score", "base_match_score", "company_boost", "preference_bonus", "source",
-                    "title", "company", "location", "work_mode", "bay_area_match",
-                    "source_query", "matched_keywords", "missing_keywords",
-                    "score_explanation", "apply_link", "status", "notes"
-                ]
-                st.dataframe(df[display_cols], use_container_width=True, hide_index=True)
+                # Clean everyday view by default. Advanced view keeps the scoring/debug columns.
+                if "apply_link" in df.columns:
+                    df["apply"] = df["apply_link"]
+                else:
+                    df["apply"] = ""
+
+                if advanced_results_view:
+                    display_cols = [
+                        "final_score", "raw_score", "base_match_score", "company_boost",
+                        "preference_bonus", "role_relevance_adjustment", "source",
+                        "title", "company", "location", "work_mode", "bay_area_match",
+                        "source_query", "matched_keywords", "missing_keywords",
+                        "score_explanation", "apply", "status", "notes"
+                    ]
+                else:
+                    display_cols = [
+                        "final_score", "company", "title", "location", "work_mode",
+                        "bay_area_match", "source", "matched_keywords", "apply"
+                    ]
+
+                display_cols = [c for c in display_cols if c in df.columns]
+                column_config = {
+                    "final_score": st.column_config.NumberColumn("Score", help="Normalized score; top result is 100."),
+                    "raw_score": st.column_config.NumberColumn("Raw score", help="Unnormalized score used for sorting."),
+                    "role_relevance_adjustment": st.column_config.NumberColumn("Role relevance"),
+                    "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
+                    "title": st.column_config.TextColumn("Title", width="large"),
+                    "matched_keywords": st.column_config.TextColumn("Matched keywords", width="medium"),
+                    "score_explanation": st.column_config.TextColumn("Why this score", width="large"),
+                }
+                st.dataframe(
+                    df[display_cols],
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config=column_config,
+                )
 
                 st.download_button(
                     "Download Excel",
@@ -351,15 +385,26 @@ with tab1:
 
                 st.markdown("### Top matches")
                 for _, row in df.head(10).iterrows():
-                    with st.expander(f"{row['final_score']}% — {row['title']} — {row['company']}"):
+                    apply_url = str(row.get("apply_link", "") or "")
+                    expander_title = f"{row['final_score']}% — {row['title']} — {row['company']}"
+                    with st.expander(expander_title):
+                        if apply_url:
+                            st.markdown(f"### [{row['title']}]({apply_url})")
+                        else:
+                            st.markdown(f"### {row['title']}")
+                        st.write(f"**Company:** {row['company']}")
                         st.write(f"**Source:** {row['source']}")
                         st.write(f"**Location:** {row['location']}")
                         st.write(f"**Why this score:** {row.get('score_explanation', '')}")
                         st.write(f"**Work mode:** {row['work_mode']}")
                         st.write(f"**Source query:** {row['source_query']}")
                         st.write(f"**Matched keywords:** {row['matched_keywords']}")
-                        st.write(f"**Missing keywords:** {row['missing_keywords']}")
-                        st.write(f"**Apply:** {row['apply_link']}")
+                        if advanced_results_view:
+                            st.write(f"**Missing keywords:** {row['missing_keywords']}")
+                        if apply_url:
+                            st.markdown(f"**Apply:** [🔗 Open job posting]({apply_url})")
+                        else:
+                            st.write("**Apply:** No link available")
                         st.write(row["description"][:1500] + "...")
 
 with tab2:

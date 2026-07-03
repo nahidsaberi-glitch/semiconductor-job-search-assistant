@@ -58,6 +58,26 @@ DIRECT_SOURCE_TERMS = [
     "native career connector", "workday", "greenhouse", "lever", "official",
 ]
 
+CORE_SEMICONDUCTOR_ROLE_TERMS = [
+    "product development engineer", "product engineer", "product engineering",
+    "dft", "scan", "scan diagnostics", "atpg", "mbist", "jtag", "ate",
+    "test development", "test engineer", "validation", "post-silicon",
+    "silicon debug", "yield", "yield analysis", "failure analysis",
+    "reliability", "npi", "manufacturing", "wafer sort", "sort",
+]
+
+LOW_RELEVANCE_TITLE_TERMS = [
+    "facilities", "facility", "data center facilities", "security engineer",
+    "software qa", "media and collateral", "collaterals", "marketing",
+    "sales", "finance", "business operations", "human resources", "hr ",
+    "legal", "administrative", "technician", "night shift",
+]
+
+LOW_RELEVANCE_DESCRIPTION_TERMS = [
+    "facilities engineer", "building", "hvac", "electrical infrastructure",
+    "data center facilities", "physical security", "collateral development",
+]
+
 
 def default_ranking_preferences() -> dict:
     """Default ranking profile optimized for semiconductor product/test roles."""
@@ -201,6 +221,48 @@ def _recent_posting_bonus(job: dict) -> tuple[int, str]:
     return 0, ""
 
 
+
+def _role_relevance_adjustment(job: dict, job_text: str) -> tuple[int, list[str]]:
+    """Boost semiconductor product/test roles and penalize jobs that are engineering-adjacent
+    but not a strong match for DFT/Product/Test/Validation work.
+
+    This keeps generic jobs such as Data Center Facilities Engineer from outranking
+    Product Development, DFT, Validation, Yield, and Failure Analysis roles.
+    """
+    title = clean_text(str(job.get("title", "")))
+    description = clean_text(str(job.get("description", "")))
+    full_text = clean_text(job_text)
+
+    bonus = 0
+    reasons = []
+
+    core_terms = _matched_terms(full_text, CORE_SEMICONDUCTOR_ROLE_TERMS, limit=10)
+    if core_terms:
+        add = min(35, 8 + 3 * len(core_terms))
+        bonus += add
+        reasons.append(f"+{add} Core semiconductor role match ({', '.join(core_terms[:6])})")
+
+    title_core_terms = _matched_terms(title, CORE_SEMICONDUCTOR_ROLE_TERMS, limit=6)
+    if title_core_terms:
+        add = min(20, 8 + 3 * len(title_core_terms))
+        bonus += add
+        reasons.append(f"+{add} Strong title match ({', '.join(title_core_terms[:5])})")
+
+    low_title_terms = _matched_terms(title, LOW_RELEVANCE_TITLE_TERMS, limit=5)
+    if low_title_terms:
+        penalty = min(45, 18 + 6 * len(low_title_terms))
+        bonus -= penalty
+        reasons.append(f"-{penalty} Lower relevance title ({', '.join(low_title_terms[:5])})")
+
+    low_description_terms = _matched_terms(description, LOW_RELEVANCE_DESCRIPTION_TERMS, limit=5)
+    if low_description_terms:
+        penalty = min(25, 8 + 4 * len(low_description_terms))
+        bonus -= penalty
+        reasons.append(f"-{penalty} Lower relevance description ({', '.join(low_description_terms[:5])})")
+
+    return bonus, reasons
+
+
 def _preference_adjustments(job: dict, job_text: str, preferences: dict | None) -> tuple[int, list[str]]:
     prefs = default_ranking_preferences()
     if preferences:
@@ -274,6 +336,7 @@ def add_scores(
     base_score, matched, missing = keyword_score(resume_text, job_text, selected_paths, custom_keywords)
     boost, boosted_company = company_boost(job["company"], job["title"], job["description"])
     preference_bonus, score_reasons = _preference_adjustments(job, job_text, ranking_preferences)
+    relevance_adjustment, relevance_reasons = _role_relevance_adjustment(job, job_text)
 
     # Direct career-search links are useful fallbacks, but they are not actual
     # job postings. Keep them visible while preventing them from outranking real
@@ -282,20 +345,22 @@ def add_scores(
         base_score = 0
         matched = []
         missing = []
-        raw_score = max(0, boost + 20 + max(0, preference_bonus // 3))
+        raw_score = max(0, boost + 20 + max(0, preference_bonus // 3) + relevance_adjustment)
     else:
-        raw_score = max(0, base_score + boost + preference_bonus)
+        raw_score = max(0, base_score + boost + preference_bonus + relevance_adjustment)
 
     reason_parts = []
     reason_parts.append(f"Base resume/keyword match: {base_score}")
     if boost:
         reason_parts.append(f"+{boost} Company preference ({boosted_company})")
     reason_parts.extend(score_reasons)
+    reason_parts.extend(relevance_reasons)
     reason_parts.append(f"Raw score before normalization: {raw_score}")
 
     job["base_match_score"] = base_score
     job["company_boost"] = boost
     job["preference_bonus"] = preference_bonus
+    job["role_relevance_adjustment"] = relevance_adjustment
     job["raw_score"] = raw_score
     job["boosted_company"] = boosted_company
     # final_score is normalized later across the whole result set so the best
