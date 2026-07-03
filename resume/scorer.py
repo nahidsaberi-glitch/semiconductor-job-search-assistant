@@ -282,23 +282,25 @@ def add_scores(
         base_score = 0
         matched = []
         missing = []
-        final_score = min(45, boost + 20 + max(0, preference_bonus // 3))
+        raw_score = max(0, boost + 20 + max(0, preference_bonus // 3))
     else:
-        final_score = max(0, min(100, base_score + boost + preference_bonus))
+        raw_score = max(0, base_score + boost + preference_bonus)
 
     reason_parts = []
     reason_parts.append(f"Base resume/keyword match: {base_score}")
     if boost:
         reason_parts.append(f"+{boost} Company preference ({boosted_company})")
     reason_parts.extend(score_reasons)
-    if final_score == 100:
-        reason_parts.append("Capped at 100")
+    reason_parts.append(f"Raw score before normalization: {raw_score}")
 
     job["base_match_score"] = base_score
     job["company_boost"] = boost
     job["preference_bonus"] = preference_bonus
+    job["raw_score"] = raw_score
     job["boosted_company"] = boosted_company
-    job["final_score"] = final_score
+    # final_score is normalized later across the whole result set so the best
+    # job becomes 100 and all other jobs are scaled relative to it.
+    job["final_score"] = raw_score
     job["score_explanation"] = " | ".join(reason_parts)
     job["work_mode"] = work_mode_from_text(job_text)
     job["bay_area_match"] = "Yes" if is_bay_area(job["location"], job["description"]) else "No"

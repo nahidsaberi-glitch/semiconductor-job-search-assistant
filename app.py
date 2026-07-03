@@ -304,7 +304,19 @@ with tab1:
                 before_dedupe = len(scored_jobs)
                 df = pd.DataFrame(scored_jobs).drop_duplicates(subset=["title", "company", "location", "apply_link"])
                 duplicates_removed = before_dedupe - len(df)
-                df = df.sort_values(by="final_score", ascending=False)
+
+                # Normalize scores by the highest raw score in this search.
+                # The top job becomes 100; every other job is scaled relative to it.
+                # This preserves the effect of preference bonuses instead of flattening
+                # many strong jobs at a capped score of 100.
+                if "raw_score" not in df.columns:
+                    df["raw_score"] = df["final_score"]
+                max_raw_score = float(df["raw_score"].max() or 0)
+                if max_raw_score > 0:
+                    df["final_score"] = (df["raw_score"] / max_raw_score * 100).round().astype(int)
+                else:
+                    df["final_score"] = 0
+                df = df.sort_values(by=["final_score", "raw_score"], ascending=False)
 
                 company_filter_msg = (
                     f" Removed {company_filtered_removed} results from non-selected companies."
@@ -317,7 +329,7 @@ with tab1:
                     f"{company_filter_msg}"
                 )
                 display_cols = [
-                    "final_score", "base_match_score", "company_boost", "preference_bonus", "source",
+                    "final_score", "raw_score", "base_match_score", "company_boost", "preference_bonus", "source",
                     "title", "company", "location", "work_mode", "bay_area_match",
                     "source_query", "matched_keywords", "missing_keywords",
                     "score_explanation", "apply_link", "status", "notes"
