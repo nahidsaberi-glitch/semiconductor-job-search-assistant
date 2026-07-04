@@ -10,14 +10,9 @@ from resume.parser import extract_resume_text
 from resume.scorer import add_scores, has_excluded_keywords, is_bay_area
 from utils.secrets import get_secret
 from utils.parallel import run_parallel
-from tracker.store import (
-    VALID_STATUSES,
-    attach_tracker_fields,
-    load_tracker,
-    save_tracker,
-    tracker_to_rows,
-    update_from_dataframe,
-    upsert_seen_jobs,
+from tracker.job_tracker import (
+    STATUSES, merge_jobs_with_tracker, update_job_status, tracker_summary,
+    tracker_dataframe_records, status_rank_adjustment
 )
 
 # Company-name aliases used to keep results intuitive when a target company is selected.
@@ -108,7 +103,7 @@ def matches_selected_company(job: dict, selected_companies: list[str]) -> bool:
 st.set_page_config(page_title="Semiconductor Career Assistant", page_icon="🔎", layout="wide")
 
 st.title("🔎 Semiconductor Career Assistant")
-st.caption("Version 5.2 — Fast search + ranking preferences + application tracking.")
+st.caption("Version 5.0 — Personalized ranking preferences + direct company career search. No SerpAPI needed.")
 
 with st.sidebar:
     st.header("Search Setup")
@@ -181,8 +176,6 @@ with st.sidebar:
     st.subheader("Application Tracking")
     show_applied_jobs = st.checkbox("Show applied jobs", value=False)
     show_rejected_jobs = st.checkbox("Show rejected jobs", value=False)
-    boost_new_jobs = st.checkbox("Boost new jobs", value=True)
-    boost_saved_jobs = st.checkbox("Boost saved jobs", value=True)
 
     ranking_preferences = {
         "bay_area_first": prefer_bay_area_first,
@@ -193,8 +186,6 @@ with st.sidebar:
         "senior_level_preference": prefer_senior_level,
         "recent_postings_boost": prefer_recent_postings,
         "direct_company_jobs_first": prefer_direct_company_jobs,
-        "boost_new_jobs": boost_new_jobs,
-        "boost_saved_jobs": boost_saved_jobs,
     }
 
     st.subheader("Search controls")
@@ -212,8 +203,6 @@ resume_text = st.text_area(
     height=220,
     placeholder="Paste your resume here..."
 )
-
-tracker_data = load_tracker()
 
 tab1, tab2, tab3, tab4 = st.tabs(["Search Jobs", "Search Links", "Manual Job Match", "Tracker"])
 
@@ -320,31 +309,7 @@ with tab1:
                     continue
                 if hybrid_only and "hybrid" not in job_text.lower():
                     continue
-                job = attach_tracker_fields(job, tracker_data)
-                scored = add_scores(job, resume_text, selected_paths, custom_keywords, ranking_preferences)
-
-                # Tracker-aware ranking: help the user decide what to apply to next.
-                if scored.get("is_new") == "Yes" and boost_new_jobs:
-                    scored["raw_score"] += 10
-                    scored["preference_bonus"] = scored.get("preference_bonus", 0) + 10
-                    scored["score_explanation"] += " | +10 New job"
-                if scored.get("status") == "Saved" and boost_saved_jobs:
-                    scored["raw_score"] += 6
-                    scored["preference_bonus"] = scored.get("preference_bonus", 0) + 6
-                    scored["score_explanation"] += " | +6 Saved job"
-                if scored.get("status") == "Applied":
-                    scored["raw_score"] = max(0, scored.get("raw_score", 0) - 20)
-                    scored["score_explanation"] += " | -20 Already applied"
-                if scored.get("status") == "Rejected":
-                    scored["raw_score"] = max(0, scored.get("raw_score", 0) - 50)
-                    scored["score_explanation"] += " | -50 Rejected"
-
-                if scored.get("status") == "Applied" and not show_applied_jobs:
-                    continue
-                if scored.get("status") == "Rejected" and not show_rejected_jobs:
-                    continue
-
-                scored_jobs.append(scored)
+                scored_jobs.append(add_scores(job, resume_text, selected_paths, custom_keywords, ranking_preferences))
 
             if not scored_jobs:
                 st.warning("No jobs found. Try fewer filters, broader location, or another source.")
@@ -353,9 +318,20 @@ with tab1:
                 df = pd.DataFrame(scored_jobs).drop_duplicates(subset=["title", "company", "location", "apply_link"])
                 duplicates_removed = before_dedupe - len(df)
 
-                # Remember seen jobs so tomorrow we can identify new postings.
-                tracker_data = upsert_seen_jobs(df.to_dict("records"), tracker_data)
-                save_tracker(tracker_data)
+                # Merge persistent tracker status into the result set.
+                tracked_jobs, newly_seen_count = merge_jobs_with_tracker(df.to_dict("records"))
+                df = pd.DataFrame(tracked_jobs)
+
+                if not show_applied_jobs and "status" in df.columns:
+                    df = df[df["status"] != "Applied"]
+                if not show_rejected_jobs and "status" in df.columns:
+                    df = df[df["status"] != "Rejected"]
+
+                # Status-aware ranking: new/saved jobs move up; applied/rejected move down.
+                if "raw_score" not in df.columns:
+                    df["raw_score"] = df["final_score"]
+                df["tracker_adjustment"] = df.get("status", "New").apply(status_rank_adjustment)
+                df["raw_score"] = (df["raw_score"].astype(float) + df["tracker_adjustment"].astype(float)).clip(lower=0)
 
                 # Normalize scores by the highest raw score in this search.
                 # The top job becomes 100; every other job is scaled relative to it.
@@ -377,14 +353,10 @@ with tab1:
                 )
                 st.success(
                     f"Found {len(df)} unique results after filters. "
+                    f"Newly seen jobs: {newly_seen_count}. "
                     f"Removed {duplicates_removed} duplicates."
                     f"{company_filter_msg}"
                 )
-                m1, m2, m3, m4 = st.columns(4)
-                m1.metric("New", int((df.get("is_new", "No") == "Yes").sum()) if "is_new" in df else 0)
-                m2.metric("Saved", int((df.get("status", "") == "Saved").sum()) if "status" in df else 0)
-                m3.metric("Applied", int((df.get("status", "") == "Applied").sum()) if "status" in df else 0)
-                m4.metric("Interviews", int((df.get("status", "") == "Interview").sum()) if "status" in df else 0)
                 # Clean everyday view by default. Advanced view keeps the scoring/debug columns.
                 if "apply_link" in df.columns:
                     df["apply"] = df["apply_link"]
@@ -394,49 +366,59 @@ with tab1:
                 if advanced_results_view:
                     display_cols = [
                         "final_score", "raw_score", "base_match_score", "company_boost",
-                        "preference_bonus", "role_relevance_adjustment", "is_new", "status",
-                        "source", "title", "company", "location", "work_mode", "bay_area_match",
+                        "preference_bonus", "role_relevance_adjustment", "tracker_adjustment", "source",
+                        "status", "is_new_today", "title", "company", "location", "work_mode", "bay_area_match",
                         "source_query", "matched_keywords", "missing_keywords",
-                        "score_explanation", "apply", "notes", "date_first_seen", "date_applied", "job_id"
+                        "score_explanation", "apply", "notes", "job_id"
                     ]
                 else:
                     display_cols = [
-                        "final_score", "is_new", "status", "company", "title", "location", "work_mode",
-                        "bay_area_match", "source", "matched_keywords", "apply", "notes"
+                        "final_score", "status", "is_new_today", "company", "title", "location", "work_mode",
+                        "bay_area_match", "source", "matched_keywords", "apply"
                     ]
 
                 display_cols = [c for c in display_cols if c in df.columns]
                 column_config = {
                     "final_score": st.column_config.NumberColumn("Score", help="Normalized score; top result is 100."),
+                    "status": st.column_config.TextColumn("Status"),
+                    "is_new_today": st.column_config.TextColumn("New today"),
                     "raw_score": st.column_config.NumberColumn("Raw score", help="Unnormalized score used for sorting."),
                     "role_relevance_adjustment": st.column_config.NumberColumn("Role relevance"),
                     "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
                     "title": st.column_config.TextColumn("Title", width="large"),
                     "matched_keywords": st.column_config.TextColumn("Matched keywords", width="medium"),
                     "score_explanation": st.column_config.TextColumn("Why this score", width="large"),
-                    "status": st.column_config.SelectboxColumn("Status", options=VALID_STATUSES, required=True),
-                    "notes": st.column_config.TextColumn("Notes", width="medium"),
-                    "is_new": st.column_config.TextColumn("New?"),
                 }
-                edited_df = st.data_editor(
+                st.dataframe(
                     df[display_cols],
                     use_container_width=True,
                     hide_index=True,
                     column_config=column_config,
-                    disabled=[c for c in display_cols if c not in ["status", "notes"]],
-                    key="results_editor",
                 )
-                if st.button("Save status changes"):
-                    update_rows = edited_df.to_dict("records")
-                    # Bring hidden tracker fields back when not in everyday display.
-                    if "job_id" not in edited_df.columns:
-                        lookup = df.set_index("apply").to_dict("index") if "apply" in df.columns else {}
-                        for row in update_rows:
-                            original = lookup.get(row.get("apply", ""), {})
-                            row.update({k: original.get(k, row.get(k, "")) for k in ["job_id", "date_first_seen", "date_last_seen", "date_applied", "apply_link"]})
-                    tracker_data = update_from_dataframe(update_rows, tracker_data)
-                    save_tracker(tracker_data)
-                    st.success("Saved job statuses and notes.")
+
+
+                st.markdown("### Update job status")
+                if len(df):
+                    job_options = {
+                        f"{row.get('company','')} — {row.get('title','')} — {row.get('location','')}": row.get("job_id")
+                        for _, row in df.head(200).iterrows()
+                    }
+                    selected_job_label = st.selectbox("Choose a job to update", options=list(job_options.keys()))
+                    selected_job_id = job_options[selected_job_label]
+                    current_record = df[df["job_id"] == selected_job_id].iloc[0].to_dict()
+                    col_status, col_notes = st.columns([1, 2])
+                    with col_status:
+                        new_status = st.selectbox(
+                            "Status",
+                            options=STATUSES,
+                            index=STATUSES.index(current_record.get("status", "New")) if current_record.get("status", "New") in STATUSES else 0,
+                            key=f"status_{selected_job_id}",
+                        )
+                    with col_notes:
+                        new_notes = st.text_input("Notes", value=str(current_record.get("notes", "") or ""), key=f"notes_{selected_job_id}")
+                    if st.button("Save status", key=f"save_status_{selected_job_id}"):
+                        update_job_status(selected_job_id, new_status, new_notes)
+                        st.success("Status saved. Search again or open the Tracker tab to see the update.")
 
                 st.download_button(
                     "Download Excel",
@@ -460,6 +442,7 @@ with tab1:
                             st.markdown(f"### [{row['title']}]({apply_url})")
                         else:
                             st.markdown(f"### {row['title']}")
+                        st.write(f"**Status:** {row.get('status', 'New')}")
                         st.write(f"**Company:** {row['company']}")
                         st.write(f"**Source:** {row['source']}")
                         st.write(f"**Location:** {row['location']}")
@@ -503,51 +486,56 @@ with tab3:
             st.write("**Missing keywords:**", scored["missing_keywords"] or "None found")
 
 with tab4:
-    st.markdown("### Application Tracker")
-    tracker_rows = tracker_to_rows(load_tracker())
-    if not tracker_rows:
-        st.info("No tracked jobs yet. Run a search first; then save statuses from the Search Jobs tab.")
-    else:
-        tracker_df = pd.DataFrame(tracker_rows)
-        status_filter = st.multiselect(
-            "Show statuses",
-            options=VALID_STATUSES,
-            default=["New", "Saved", "Applied", "Interview", "Offer"],
-        )
-        if status_filter and "status" in tracker_df.columns:
-            tracker_df = tracker_df[tracker_df["status"].isin(status_filter)]
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Tracked", len(tracker_df))
-        c2.metric("Saved", int((tracker_df.get("status", "") == "Saved").sum()) if "status" in tracker_df else 0)
-        c3.metric("Applied", int((tracker_df.get("status", "") == "Applied").sum()) if "status" in tracker_df else 0)
-        c4.metric("Interview", int((tracker_df.get("status", "") == "Interview").sum()) if "status" in tracker_df else 0)
-        c5.metric("Offer", int((tracker_df.get("status", "") == "Offer").sum()) if "status" in tracker_df else 0)
+    st.markdown("### Job Tracker")
+    summary = tracker_summary()
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
+    c1.metric("Tracked", summary.get("Total tracked", 0))
+    c2.metric("New today", summary.get("New today", 0))
+    c3.metric("Saved", summary.get("Saved", 0))
+    c4.metric("Applied", summary.get("Applied", 0))
+    c5.metric("Interview", summary.get("Interview", 0))
+    c6.metric("Offer", summary.get("Offer", 0))
 
-        tracker_display_cols = [
-            "status", "company", "title", "location", "apply_link",
-            "date_first_seen", "date_last_seen", "date_applied", "notes", "job_id"
-        ]
-        tracker_display_cols = [c for c in tracker_display_cols if c in tracker_df.columns]
-        edited_tracker = st.data_editor(
-            tracker_df[tracker_display_cols],
+    records = tracker_dataframe_records()
+    if not records:
+        st.info("No tracked jobs yet. Run a search first, then save or update job statuses.")
+    else:
+        tracker_df = pd.DataFrame(records)
+        status_filter = st.multiselect("Show statuses", options=STATUSES, default=["New", "Saved", "Applied", "Interview", "Offer"])
+        if status_filter:
+            tracker_df = tracker_df[tracker_df["status"].isin(status_filter)]
+
+        tracker_df["apply"] = tracker_df.get("apply_link", "")
+        tracker_cols = ["status", "company", "title", "location", "source", "first_seen", "last_seen", "applied_date", "notes", "apply"]
+        tracker_cols = [c for c in tracker_cols if c in tracker_df.columns]
+        st.dataframe(
+            tracker_df[tracker_cols],
             use_container_width=True,
             hide_index=True,
-            column_config={
-                "status": st.column_config.SelectboxColumn("Status", options=VALID_STATUSES, required=True),
-                "apply_link": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
-                "notes": st.column_config.TextColumn("Notes", width="large"),
-            },
-            disabled=[c for c in tracker_display_cols if c not in ["status", "notes"]],
-            key="tracker_editor",
+            column_config={"apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply")},
         )
-        if st.button("Save tracker changes"):
-            data = load_tracker()
-            data = update_from_dataframe(edited_tracker.to_dict("records"), data)
-            save_tracker(data)
+
+        st.markdown("### Edit tracked job")
+        edit_options = {
+            f"{r.get('company','')} — {r.get('title','')} — {r.get('status','')}": r.get("job_id")
+            for r in records
+        }
+        edit_label = st.selectbox("Choose tracked job", options=list(edit_options.keys()), key="tracker_edit_job")
+        edit_id = edit_options[edit_label]
+        rec = next((r for r in records if r.get("job_id") == edit_id), {})
+        new_status = st.selectbox(
+            "Status",
+            options=STATUSES,
+            index=STATUSES.index(rec.get("status", "New")) if rec.get("status", "New") in STATUSES else 0,
+            key="tracker_edit_status",
+        )
+        new_notes = st.text_area("Notes", value=str(rec.get("notes", "") or ""), key="tracker_edit_notes")
+        if st.button("Save tracker update"):
+            update_job_status(edit_id, new_status, new_notes)
             st.success("Tracker updated.")
 
         st.download_button(
-            "Download tracker as Excel",
+            "Download tracker Excel",
             to_excel_bytes(tracker_df, sheet_name="Application Tracker"),
             "semiconductor_application_tracker.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
