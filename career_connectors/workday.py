@@ -65,8 +65,10 @@ def _apply_link(config: dict, external_path: str) -> str:
     if external_path:
         if external_path.startswith("http"):
             return external_path
-        return config["base_url"].rstrip("/") + external_path
-    return config.get("site_url", config.get("base_url", "")).rstrip("/")
+        base = config.get("site_url") or config.get("base_url","")
+        path = external_path if external_path.startswith("/") else "/" + external_path
+        return base.rstrip("/") + path
+    return (config.get("site_url") or config.get("base_url","")).rstrip("/")
 
 
 def _detail_endpoint(config: dict, external_path: str) -> str:
