@@ -8,6 +8,7 @@ from job_sources.queries import build_queries, make_search_links, make_google_si
 from career_connectors.native import search_native_company, companies_with_native_connectors, should_search_company_query
 from resume.parser import extract_resume_text
 from resume.scorer import add_scores, has_excluded_keywords, is_bay_area
+from utils.career_coach import generate_career_coach
 from utils.secrets import get_secret
 from utils.parallel import run_parallel
 from tracker.job_tracker import (
@@ -68,6 +69,82 @@ def _selected_company_aliases(selected_companies: list[str]) -> set[str]:
         for alias in COMPANY_ALIASES.get(company, []):
             aliases.add(_normalize_company_name(alias))
     return {a for a in aliases if a}
+
+
+def _apply_tracker_ranking(df: pd.DataFrame) -> pd.DataFrame:
+    """Apply status-aware ranking adjustments and normalize final scores."""
+    df = df.copy()
+    if "raw_score" not in df.columns:
+        df["raw_score"] = df["final_score"]
+    if "tracker_adjustment" in df.columns:
+        df["raw_score"] = (
+            df["raw_score"].astype(float) - df["tracker_adjustment"].astype(float)
+        ).clip(lower=0)
+    df["tracker_adjustment"] = df.get("status", "New").apply(status_rank_adjustment)
+    df["raw_score"] = (df["raw_score"].astype(float) + df["tracker_adjustment"].astype(float)).clip(lower=0)
+    max_raw_score = float(df["raw_score"].max() or 0)
+    if max_raw_score > 0:
+        df["final_score"] = (df["raw_score"] / max_raw_score * 100).round().astype(int)
+    else:
+        df["final_score"] = 0
+    return df.sort_values(by=["final_score", "raw_score"], ascending=False)
+
+
+def _filter_results_by_status(df: pd.DataFrame, show_applied: bool, show_rejected: bool) -> pd.DataFrame:
+    filtered = df.copy()
+    if not show_applied and "status" in filtered.columns:
+        filtered = filtered[filtered["status"] != "Applied"]
+    if not show_rejected and "status" in filtered.columns:
+        filtered = filtered[filtered["status"] != "Rejected"]
+    return filtered
+
+
+def _results_column_config() -> dict:
+    return {
+        "final_score": st.column_config.NumberColumn("Score", help="Normalized score; top result is 100."),
+        "status": st.column_config.SelectboxColumn("Status", options=STATUSES, required=True),
+        "is_new_today": st.column_config.TextColumn("New today"),
+        "raw_score": st.column_config.NumberColumn("Raw score", help="Unnormalized score used for sorting."),
+        "role_relevance_adjustment": st.column_config.NumberColumn("Role relevance"),
+        "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
+        "title": st.column_config.TextColumn("Title", width="large"),
+        "matched_keywords": st.column_config.TextColumn("Matched keywords", width="medium"),
+        "score_explanation": st.column_config.TextColumn("Why this score", width="large"),
+    }
+
+
+def _process_status_edits(edited_df: pd.DataFrame, full_df: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
+    """Persist status changes from the results editor and re-rank when needed."""
+    changed = False
+    full_df = full_df.copy()
+    for idx in edited_df.index:
+        if idx not in full_df.index:
+            continue
+        old_status = full_df.at[idx, "status"]
+        new_status = edited_df.at[idx, "status"]
+        if new_status == old_status or new_status not in STATUSES:
+            continue
+        update_job_status(full_df.at[idx, "job_id"], new_status)
+        full_df.at[idx, "status"] = new_status
+        changed = True
+    if changed:
+        full_df = _apply_tracker_ranking(full_df)
+    return full_df, changed
+
+
+def _process_tracker_status_edits(edited_df: pd.DataFrame, full_df: pd.DataFrame) -> bool:
+    """Persist status changes from the tracker editor."""
+    changed = False
+    for idx in edited_df.index:
+        if idx not in full_df.index:
+            continue
+        old_status = full_df.at[idx, "status"]
+        new_status = edited_df.at[idx, "status"]
+        if new_status == old_status or new_status not in STATUSES:
+            continue
+        update_job_status(full_df.at[idx, "job_id"], new_status)
+        changed = True
+    return changed
 
 
 def matches_selected_company(job: dict, selected_companies: list[str]) -> bool:
@@ -322,141 +399,131 @@ with tab1:
                 tracked_jobs, newly_seen_count = merge_jobs_with_tracker(df.to_dict("records"))
                 df = pd.DataFrame(tracked_jobs)
 
-                if not show_applied_jobs and "status" in df.columns:
-                    df = df[df["status"] != "Applied"]
-                if not show_rejected_jobs and "status" in df.columns:
-                    df = df[df["status"] != "Rejected"]
-
-                # Status-aware ranking: new/saved jobs move up; applied/rejected move down.
-                if "raw_score" not in df.columns:
-                    df["raw_score"] = df["final_score"]
-                df["tracker_adjustment"] = df.get("status", "New").apply(status_rank_adjustment)
-                df["raw_score"] = (df["raw_score"].astype(float) + df["tracker_adjustment"].astype(float)).clip(lower=0)
-
-                # Normalize scores by the highest raw score in this search.
-                # The top job becomes 100; every other job is scaled relative to it.
-                # This preserves the effect of preference bonuses instead of flattening
-                # many strong jobs at a capped score of 100.
-                if "raw_score" not in df.columns:
-                    df["raw_score"] = df["final_score"]
-                max_raw_score = float(df["raw_score"].max() or 0)
-                if max_raw_score > 0:
-                    df["final_score"] = (df["raw_score"] / max_raw_score * 100).round().astype(int)
-                else:
-                    df["final_score"] = 0
-                df = df.sort_values(by=["final_score", "raw_score"], ascending=False)
+                df = _apply_tracker_ranking(df)
+                filtered_df = _filter_results_by_status(df, show_applied_jobs, show_rejected_jobs)
 
                 company_filter_msg = (
                     f" Removed {company_filtered_removed} results from non-selected companies."
                     if selected_companies and company_filtered_removed
                     else ""
                 )
-                st.success(
-                    f"Found {len(df)} unique results after filters. "
-                    f"Newly seen jobs: {newly_seen_count}. "
-                    f"Removed {duplicates_removed} duplicates."
-                    f"{company_filter_msg}"
-                )
-                # Clean everyday view by default. Advanced view keeps the scoring/debug columns.
-                if "apply_link" in df.columns:
-                    df["apply"] = df["apply_link"]
-                else:
-                    df["apply"] = ""
-
-                if advanced_results_view:
-                    display_cols = [
-                        "final_score", "raw_score", "base_match_score", "company_boost",
-                        "preference_bonus", "role_relevance_adjustment", "tracker_adjustment", "source",
-                        "status", "is_new_today", "title", "company", "location", "work_mode", "bay_area_match",
-                        "source_query", "matched_keywords", "missing_keywords",
-                        "score_explanation", "apply", "notes", "job_id"
-                    ]
-                else:
-                    display_cols = [
-                        "final_score", "status", "is_new_today", "company", "title", "location", "work_mode",
-                        "bay_area_match", "source", "matched_keywords", "apply"
-                    ]
-
-                display_cols = [c for c in display_cols if c in df.columns]
-                column_config = {
-                    "final_score": st.column_config.NumberColumn("Score", help="Normalized score; top result is 100."),
-                    "status": st.column_config.TextColumn("Status"),
-                    "is_new_today": st.column_config.TextColumn("New today"),
-                    "raw_score": st.column_config.NumberColumn("Raw score", help="Unnormalized score used for sorting."),
-                    "role_relevance_adjustment": st.column_config.NumberColumn("Role relevance"),
-                    "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
-                    "title": st.column_config.TextColumn("Title", width="large"),
-                    "matched_keywords": st.column_config.TextColumn("Matched keywords", width="medium"),
-                    "score_explanation": st.column_config.TextColumn("Why this score", width="large"),
+                st.session_state["search_results_df"] = df
+                st.session_state["search_results_meta"] = {
+                    "count": len(filtered_df),
+                    "newly_seen_count": newly_seen_count,
+                    "duplicates_removed": duplicates_removed,
+                    "company_filter_msg": company_filter_msg,
                 }
-                st.dataframe(
-                    df[display_cols],
-                    use_container_width=True,
-                    hide_index=True,
-                    column_config=column_config,
-                )
 
+    if st.session_state.get("search_results_df") is not None:
+        stored_df = st.session_state["search_results_df"].copy()
+        df = _filter_results_by_status(stored_df, show_applied_jobs, show_rejected_jobs)
 
-                st.markdown("### Update job status")
-                if len(df):
-                    job_options = {
-                        f"{row.get('company','')} — {row.get('title','')} — {row.get('location','')}": row.get("job_id")
-                        for _, row in df.head(200).iterrows()
-                    }
-                    selected_job_label = st.selectbox("Choose a job to update", options=list(job_options.keys()))
-                    selected_job_id = job_options[selected_job_label]
-                    current_record = df[df["job_id"] == selected_job_id].iloc[0].to_dict()
-                    col_status, col_notes = st.columns([1, 2])
-                    with col_status:
-                        new_status = st.selectbox(
-                            "Status",
-                            options=STATUSES,
-                            index=STATUSES.index(current_record.get("status", "New")) if current_record.get("status", "New") in STATUSES else 0,
-                            key=f"status_{selected_job_id}",
-                        )
-                    with col_notes:
-                        new_notes = st.text_input("Notes", value=str(current_record.get("notes", "") or ""), key=f"notes_{selected_job_id}")
-                    if st.button("Save status", key=f"save_status_{selected_job_id}"):
-                        update_job_status(selected_job_id, new_status, new_notes)
-                        st.success("Status saved. Search again or open the Tracker tab to see the update.")
+        meta = st.session_state.get("search_results_meta", {})
+        if meta:
+            st.success(
+                f"Found {meta.get('count', len(df))} unique results after filters. "
+                f"Newly seen jobs: {meta.get('newly_seen_count', 0)}. "
+                f"Removed {meta.get('duplicates_removed', 0)} duplicates."
+                f"{meta.get('company_filter_msg', '')}"
+            )
 
-                st.download_button(
-                    "Download Excel",
-                    to_excel_bytes(df),
-                    "semiconductor_career_results_v3_0.xlsx",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                )
-                st.download_button(
-                    "Download CSV",
-                    df.to_csv(index=False).encode("utf-8"),
-                    "semiconductor_career_results_v3_0.csv",
-                    "text/csv"
-                )
+        if "apply_link" in df.columns:
+            df["apply"] = df["apply_link"]
+        else:
+            df["apply"] = ""
 
-                st.markdown("### Top matches")
-                for _, row in df.head(10).iterrows():
-                    apply_url = str(row.get("apply_link", "") or "")
-                    expander_title = f"{row['final_score']}% — {row['title']} — {row['company']}"
-                    with st.expander(expander_title):
-                        if apply_url:
-                            st.markdown(f"### [{row['title']}]({apply_url})")
-                        else:
-                            st.markdown(f"### {row['title']}")
-                        st.write(f"**Status:** {row.get('status', 'New')}")
-                        st.write(f"**Company:** {row['company']}")
-                        st.write(f"**Source:** {row['source']}")
-                        st.write(f"**Location:** {row['location']}")
-                        st.write(f"**Why this score:** {row.get('score_explanation', '')}")
-                        st.write(f"**Work mode:** {row['work_mode']}")
-                        st.write(f"**Source query:** {row['source_query']}")
-                        st.write(f"**Matched keywords:** {row['matched_keywords']}")
-                        if advanced_results_view:
-                            st.write(f"**Missing keywords:** {row['missing_keywords']}")
-                        if apply_url:
-                            st.markdown(f"**Apply:** [🔗 Open job posting]({apply_url})")
-                        else:
-                            st.write("**Apply:** No link available")
-                        st.write(row["description"][:1500] + "...")
+        if advanced_results_view:
+            display_cols = [
+                "final_score", "raw_score", "base_match_score", "company_boost",
+                "preference_bonus", "role_relevance_adjustment", "tracker_adjustment", "source",
+                "status", "is_new_today", "title", "company", "location", "work_mode", "bay_area_match",
+                "source_query", "matched_keywords", "missing_keywords",
+                "score_explanation", "apply", "notes", "job_id"
+            ]
+        else:
+            display_cols = [
+                "final_score", "status", "is_new_today", "company", "title", "location", "work_mode",
+                "bay_area_match", "source", "matched_keywords", "apply"
+            ]
+
+        display_cols = [c for c in display_cols if c in df.columns]
+        display_df = df[display_cols].copy()
+        edited_df = st.data_editor(
+            display_df,
+            use_container_width=True,
+            hide_index=True,
+            column_config=_results_column_config(),
+            disabled=[c for c in display_cols if c != "status"],
+            key="search_results_editor",
+        )
+        stored_df, status_changed = _process_status_edits(edited_df, stored_df)
+        if status_changed:
+            st.session_state["search_results_df"] = stored_df
+            st.rerun()
+
+        df = _filter_results_by_status(stored_df, show_applied_jobs, show_rejected_jobs)
+        if "apply_link" in df.columns:
+            df["apply"] = df["apply_link"]
+        else:
+            df["apply"] = ""
+
+        st.download_button(
+            "Download Excel",
+            to_excel_bytes(df),
+            "semiconductor_career_results_v3_0.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        st.download_button(
+            "Download CSV",
+            df.to_csv(index=False).encode("utf-8"),
+            "semiconductor_career_results_v3_0.csv",
+            "text/csv"
+        )
+
+        st.markdown("### Top matches")
+        for _, row in df.head(10).iterrows():
+            apply_url = str(row.get("apply_link", "") or "")
+            expander_title = f"{row['final_score']}% — {row['title']} — {row['company']}"
+            with st.expander(expander_title):
+                if apply_url:
+                    st.markdown(f"### [{row['title']}]({apply_url})")
+                else:
+                    st.markdown(f"### {row['title']}")
+                st.write(f"**Status:** {row.get('status', 'New')}")
+                st.write(f"**Company:** {row['company']}")
+                st.write(f"**Source:** {row['source']}")
+                st.write(f"**Location:** {row['location']}")
+                st.write(f"**Why this score:** {row.get('score_explanation', '')}")
+                st.write(f"**Work mode:** {row['work_mode']}")
+                st.write(f"**Source query:** {row['source_query']}")
+                st.write(f"**Matched keywords:** {row['matched_keywords']}")
+                if advanced_results_view:
+                    st.write(f"**Missing keywords:** {row['missing_keywords']}")
+                if apply_url:
+                    st.markdown(f"**Apply:** [🔗 Open job posting]({apply_url})")
+                else:
+                    st.write("**Apply:** No link available")
+
+                coach = generate_career_coach(row.to_dict(), resume_text)
+                st.markdown("---")
+                st.markdown("#### Career Coach")
+                st.markdown("**Match summary**")
+                st.write(coach["match_summary"])
+                st.markdown("**Strengths**")
+                for item in coach["strengths"]:
+                    st.markdown(f"- {item}")
+                st.markdown("**Gaps**")
+                for item in coach["gaps"]:
+                    st.markdown(f"- {item}")
+                st.markdown("**Resume tips**")
+                for item in coach["resume_tips"]:
+                    st.markdown(f"- {item}")
+                st.markdown("**Interview questions**")
+                for idx, question in enumerate(coach["interview_questions"], start=1):
+                    st.markdown(f"{idx}. {question}")
+
+                st.write(row["description"][:1500] + "...")
 
 with tab2:
     st.markdown("### Search links")
@@ -498,7 +565,7 @@ with tab4:
 
     records = tracker_dataframe_records()
     if not records:
-        st.info("No tracked jobs yet. Run a search first, then save or update job statuses.")
+        st.info("No tracked jobs yet. Run a search first, then update job statuses in the results table.")
     else:
         tracker_df = pd.DataFrame(records)
         status_filter = st.multiselect("Show statuses", options=STATUSES, default=["New", "Saved", "Applied", "Interview", "Offer"])
@@ -506,43 +573,33 @@ with tab4:
             tracker_df = tracker_df[tracker_df["status"].isin(status_filter)]
 
         tracker_df["apply"] = tracker_df.get("apply_link", "")
-        tracker_cols = ["status", "company", "title", "location", "source", "first_seen", "last_seen", "applied_date", "notes", "apply"]
+        tracker_cols = ["status", "company", "title", "location", "source", "first_seen", "last_seen", "applied_date", "notes", "apply", "job_id"]
         tracker_cols = [c for c in tracker_cols if c in tracker_df.columns]
-        st.dataframe(
-            tracker_df[tracker_cols],
+        tracker_display_cols = [c for c in tracker_cols if c != "job_id"]
+        tracker_display_df = tracker_df[tracker_display_cols].copy()
+        edited_tracker_df = st.data_editor(
+            tracker_display_df,
             use_container_width=True,
             hide_index=True,
-            column_config={"apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply")},
+            column_config={
+                "status": st.column_config.SelectboxColumn("Status", options=STATUSES, required=True),
+                "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
+            },
+            disabled=[c for c in tracker_display_cols if c != "status"],
+            key="tracker_results_editor",
         )
-
-        st.markdown("### Edit tracked job")
-        edit_options = {
-            f"{r.get('company','')} — {r.get('title','')} — {r.get('status','')}": r.get("job_id")
-            for r in records
-        }
-        edit_label = st.selectbox("Choose tracked job", options=list(edit_options.keys()), key="tracker_edit_job")
-        edit_id = edit_options[edit_label]
-        rec = next((r for r in records if r.get("job_id") == edit_id), {})
-        new_status = st.selectbox(
-            "Status",
-            options=STATUSES,
-            index=STATUSES.index(rec.get("status", "New")) if rec.get("status", "New") in STATUSES else 0,
-            key="tracker_edit_status",
-        )
-        new_notes = st.text_area("Notes", value=str(rec.get("notes", "") or ""), key="tracker_edit_notes")
-        if st.button("Save tracker update"):
-            update_job_status(edit_id, new_status, new_notes)
-            st.success("Tracker updated.")
+        if _process_tracker_status_edits(edited_tracker_df, tracker_df):
+            st.rerun()
 
         st.download_button(
             "Download tracker Excel",
-            to_excel_bytes(tracker_df, sheet_name="Application Tracker"),
+            to_excel_bytes(tracker_df[tracker_display_cols], sheet_name="Application Tracker"),
             "semiconductor_application_tracker.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
         st.download_button(
             "Download tracker CSV",
-            tracker_df.to_csv(index=False).encode("utf-8"),
+            tracker_df[tracker_display_cols].to_csv(index=False).encode("utf-8"),
             "semiconductor_application_tracker.csv",
             "text/csv"
         )
