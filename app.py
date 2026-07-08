@@ -241,18 +241,7 @@ with st.sidebar:
     prefer_intel_experience = st.checkbox("Intel experience weighting", value=True)
     prefer_dft_test_product = st.checkbox("DFT/Test/Product Engineering boost", value=True)
     prefer_python_jmp_sql = st.checkbox("Python/JMP/SQL boost", value=True)
-    target_levels = st.multiselect(
-        "Target Career Level",
-        options=[
-            "Engineer",
-            "Senior Engineer",
-            "Staff Engineer",
-            "Principal Engineer",
-            "Director / Manager",
-        ],
-        default=["Engineer", "Senior Engineer"],
-        help="These are the levels you are actively targeting. This adjusts ranking only."
-    )   
+    prefer_senior_level = st.checkbox("Senior-level preference, not internships", value=True)
     prefer_recent_postings = st.checkbox("Recent postings ranked higher, if date is available", value=False)
     prefer_direct_company_jobs = st.checkbox("Official company jobs first", value=True)
     advanced_results_view = st.checkbox(
@@ -271,7 +260,7 @@ with st.sidebar:
         "intel_experience_weighting": prefer_intel_experience,
         "dft_test_product_boost": prefer_dft_test_product,
         "python_jmp_sql_boost": prefer_python_jmp_sql,
-        "target_levels": target_levels,
+        "senior_level_preference": prefer_senior_level,
         "recent_postings_boost": prefer_recent_postings,
         "direct_company_jobs_first": prefer_direct_company_jobs,
     }

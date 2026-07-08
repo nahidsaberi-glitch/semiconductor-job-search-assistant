@@ -302,37 +302,14 @@ def _preference_adjustments(job: dict, job_text: str, preferences: dict | None) 
             total_bonus += bonus
             reasons.append(f"+{bonus} Python/JMP/SQL/data match ({', '.join(terms[:5])})")
 
-    target_levels = prefs.get("target_levels", ["Engineer", "Senior Engineer"])
-    
-    title = job.get("title", "").lower()
-    
-    if "intern" in title or "graduate" in title or "new grad" in title:
-        total_bonus -= 20
-        reasons.append("-20 Internship / new graduate role")
-    
-    elif "principal" in title:
-        if "Principal Engineer" in target_levels:
-            total_bonus += 10
-        else:
-            total_bonus -= 15
-            reasons.append("-15 Principal role")
-    
-    elif "staff" in title:
-        if "Staff Engineer" in target_levels:
+    if prefs.get("senior_level_preference"):
+        if _contains_any(job_text, SENIOR_POSITIVE_TERMS):
             total_bonus += 8
-        else:
-            total_bonus -= 5
-            reasons.append("-5 Staff role")
-    
-    elif "senior" in title or "sr." in title:
-        if "Senior Engineer" in target_levels:
-            total_bonus += 10
-            reasons.append("+10 Senior Engineer")
-    
-    else:
-        if "Engineer" in target_levels:
-            total_bonus += 20
-            reasons.append("+20 Engineer")
+            reasons.append("+8 Senior/staff-level title match")
+        if _contains_any(job_text, SENIOR_NEGATIVE_TERMS):
+            total_bonus -= 20
+            reasons.append("-20 Student/intern/entry-level penalty")
+
     if prefs.get("recent_postings_boost"):
         bonus, reason = _recent_posting_bonus(job)
         if bonus:
