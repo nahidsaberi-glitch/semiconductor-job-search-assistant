@@ -279,8 +279,8 @@ NATIVE_CAREER_CONNECTORS = {
         "type": "workday",
         "base_url": "https://kla.wd1.myworkdayjobs.com",
         "tenant": "kla",
-        "site": "Search",
-        "site_url": "https://kla.wd1.myworkdayjobs.com/Search",
+        "site": "UR",
+        "site_url": "https://kla.wd1.myworkdayjobs.com/UR",
     },
     "ASML": {
         "type": "direct_career_site",
