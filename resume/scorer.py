@@ -86,7 +86,7 @@ def default_ranking_preferences() -> dict:
         "intel_experience_weighting": True,
         "dft_test_product_boost": True,
         "python_jmp_sql_boost": True,
-        "senior_level_preference": True,
+        "target_levels": ["Engineer", "Senior Engineer"],
         "recent_postings_boost": False,
         "direct_company_jobs_first": True,
         "location_weight": "Medium",
@@ -263,6 +263,77 @@ def _role_relevance_adjustment(job: dict, job_text: str) -> tuple[int, list[str]
     return bonus, reasons
 
 
+CAREER_LEVEL_ORDER = {
+    "Entry / Junior": 0,
+    "Engineer": 1,
+    "Senior Engineer": 2,
+    "Staff Engineer": 3,
+    "Principal Engineer": 4,
+    "Director / Manager": 5,
+}
+
+
+def _detect_career_level(title: str) -> str:
+    """Classify a job title into a simple career level.
+
+    This is used as a ranking preference only. It never hides jobs.
+    """
+    t = clean_text(title)
+
+    if any(term in t for term in ["intern", "internship", "student", "graduate", "new grad", "new college grad", "entry level", "entry-level", "junior", "co-op", "coop"]):
+        return "Entry / Junior"
+
+    if any(term in t for term in ["director", "manager", "head", "vp", "vice president"]):
+        return "Director / Manager"
+
+    if "principal" in t:
+        return "Principal Engineer"
+
+    if "staff" in t:
+        return "Staff Engineer"
+
+    if any(term in t for term in ["senior", "sr.", "sr "]):
+        return "Senior Engineer"
+
+    return "Engineer"
+
+
+def _career_level_preference_adjustment(job: dict, target_levels: list[str]) -> tuple[int, str]:
+    """Score job seniority relative to user's selected target levels.
+
+    For Nahid's current search, Engineer and Senior Engineer are the best targets.
+    Staff/Principal are still shown but ranked lower unless the technical match is very strong.
+    """
+    if not target_levels:
+        target_levels = ["Engineer", "Senior Engineer"]
+
+    title = str(job.get("title", ""))
+    detected = _detect_career_level(title)
+    detected_rank = CAREER_LEVEL_ORDER.get(detected, 1)
+    target_ranks = [CAREER_LEVEL_ORDER.get(level, 1) for level in target_levels]
+
+    if detected in target_levels:
+        # Favor Engineer a bit more when both Engineer and Senior Engineer are selected.
+        if detected == "Engineer":
+            return 20, f"+20 Target career level match ({detected})"
+        if detected == "Senior Engineer":
+            return 10, f"+10 Target career level match ({detected})"
+        return 8, f"+8 Target career level match ({detected})"
+
+    closest_distance = min(abs(detected_rank - rank) for rank in target_ranks)
+
+    if closest_distance == 1:
+        # Nearby levels remain visible, just slightly adjusted.
+        if detected_rank > max(target_ranks):
+            return -5, f"-5 Slightly above target level ({detected})"
+        return 2, f"+2 Near target level ({detected})"
+
+    if closest_distance == 2:
+        return -15, f"-15 Outside preferred career level ({detected})"
+
+    return -30, f"-30 Far outside preferred career level ({detected})"
+
+
 def _preference_adjustments(job: dict, job_text: str, preferences: dict | None) -> tuple[int, list[str]]:
     prefs = default_ranking_preferences()
     if preferences:
@@ -302,13 +373,13 @@ def _preference_adjustments(job: dict, job_text: str, preferences: dict | None) 
             total_bonus += bonus
             reasons.append(f"+{bonus} Python/JMP/SQL/data match ({', '.join(terms[:5])})")
 
-    if prefs.get("senior_level_preference"):
-        if _contains_any(job_text, SENIOR_POSITIVE_TERMS):
-            total_bonus += 8
-            reasons.append("+8 Senior/staff-level title match")
-        if _contains_any(job_text, SENIOR_NEGATIVE_TERMS):
-            total_bonus -= 20
-            reasons.append("-20 Student/intern/entry-level penalty")
+    career_bonus, career_reason = _career_level_preference_adjustment(
+        job,
+        prefs.get("target_levels", ["Engineer", "Senior Engineer"]),
+    )
+    if career_bonus:
+        total_bonus += career_bonus
+        reasons.append(career_reason)
 
     if prefs.get("recent_postings_boost"):
         bonus, reason = _recent_posting_bonus(job)
