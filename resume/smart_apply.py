@@ -1,0 +1,258 @@
+"""Rule-based Smart Apply package generation.
+
+This module intentionally uses no paid APIs. It only reorganizes and emphasizes
+information already present in the uploaded resume and job record.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from io import BytesIO
+import re
+from typing import Iterable
+
+from docx import Document
+
+from utils.text import clean_text
+from utils.career_coach import generate_career_coach
+
+SKILL_TERMS = [
+    "product engineering", "product development", "dft", "scan", "scan logic",
+    "atpg", "tatpg", "mbist", "lbist", "jtag", "ijtag", "ate", "wafer sort",
+    "yield", "yield analysis", "validation", "post-silicon", "reliability",
+    "failure analysis", "npi", "manufacturing", "packaging", "python", "sql",
+    "jmp", "automation", "data analysis", "spc", "debug", "root cause",
+    "advantest", "teradyne", "hdmt", "xeon", "semiconductor", "silicon",
+]
+
+
+@dataclass
+class SmartApplyPackage:
+    title: str
+    company: str
+    tailored_summary: str
+    keywords_to_emphasize: list[str]
+    evidence_bullets: list[str]
+    possible_gaps: list[str]
+    cover_letter: str
+    interview_questions: list[str]
+
+
+def _split_resume_lines(resume_text: str) -> list[str]:
+    lines: list[str] = []
+    for raw in re.split(r"[\r\n]+", resume_text or ""):
+        line = re.sub(r"^[\s•\-*–—]+", "", raw).strip()
+        if len(line) >= 18:
+            lines.append(line)
+    return lines
+
+
+def _job_blob(job: dict) -> str:
+    return clean_text(
+        " ".join(
+            str(job.get(k, "") or "")
+            for k in ("title", "company", "description", "matched_keywords", "source_query")
+        )
+    )
+
+
+def _resume_blob(resume_text: str) -> str:
+    return clean_text(resume_text or "")
+
+
+def _matched_skills(job: dict, resume_text: str) -> list[str]:
+    job_text = _job_blob(job)
+    resume = _resume_blob(resume_text)
+    matched: list[str] = []
+
+    explicit = str(job.get("matched_keywords", "") or "")
+    for item in [x.strip() for x in explicit.split(",") if x.strip()]:
+        if clean_text(item) in resume and item not in matched:
+            matched.append(item)
+
+    for skill in SKILL_TERMS:
+        if skill in job_text and skill in resume and skill not in matched:
+            matched.append(skill)
+    return matched[:12]
+
+
+def _possible_gaps(job: dict, resume_text: str) -> list[str]:
+    job_text = _job_blob(job)
+    resume = _resume_blob(resume_text)
+    gaps: list[str] = []
+
+    explicit = str(job.get("missing_keywords", "") or "")
+    for item in [x.strip() for x in explicit.split(",") if x.strip()]:
+        if clean_text(item) not in resume and item not in gaps:
+            gaps.append(item)
+
+    for skill in SKILL_TERMS:
+        if skill in job_text and skill not in resume and skill not in gaps:
+            gaps.append(skill)
+    return gaps[:8]
+
+
+def _evidence_bullets(resume_text: str, keywords: Iterable[str]) -> list[str]:
+    lines = _split_resume_lines(resume_text)
+    cleaned_keywords = [clean_text(k) for k in keywords if k]
+    ranked: list[tuple[int, int, str]] = []
+
+    for position, line in enumerate(lines):
+        clean_line = clean_text(line)
+        overlap = sum(1 for kw in cleaned_keywords if kw and kw in clean_line)
+        metric_bonus = 1 if re.search(r"\b\d+(?:\.\d+)?%|\$\d|\b\d+x\b", line) else 0
+        action_bonus = 1 if re.match(
+            r"(?i)^(led|developed|improved|reduced|increased|automated|analyzed|debugged|supported|optimized|created|implemented|drove|collaborated|delivered)\b",
+            line,
+        ) else 0
+        if overlap or metric_bonus:
+            ranked.append((overlap * 5 + metric_bonus * 2 + action_bonus, -position, line))
+
+    ranked.sort(reverse=True)
+    bullets: list[str] = []
+    seen: set[str] = set()
+    for _, _, line in ranked:
+        normalized = clean_text(line)
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        bullets.append(line)
+        if len(bullets) >= 6:
+            break
+
+    if not bullets:
+        bullets = lines[:5]
+    return bullets
+
+
+def _summary(job: dict, matched: list[str], evidence: list[str]) -> str:
+    title = str(job.get("title", "Semiconductor Engineer") or "Semiconductor Engineer")
+    company = str(job.get("company", "the company") or "the company")
+    skill_phrase = ", ".join(matched[:6]) if matched else "semiconductor product, test, and data-driven engineering"
+
+    impact = ""
+    for bullet in evidence:
+        match = re.search(r"[^.]*\b(?:\d+(?:\.\d+)?%|\$\d[^,.;]*|\b\d+x\b)[^.]*", bullet)
+        if match:
+            impact = match.group(0).strip()
+            break
+
+    summary = (
+        f"Semiconductor engineer with experience aligned to {title} opportunities, including {skill_phrase}. "
+        f"Brings cross-functional product/test execution, silicon debug, and data analysis experience relevant to {company}."
+    )
+    if impact:
+        summary += f" Demonstrated measurable impact: {impact}."
+    return summary
+
+
+def _cover_letter(job: dict, summary: str, matched: list[str], evidence: list[str], gaps: list[str]) -> str:
+    company = str(job.get("company", "Hiring Team") or "Hiring Team")
+    title = str(job.get("title", "the position") or "the position")
+    location = str(job.get("location", "") or "")
+    skills = ", ".join(matched[:5]) if matched else "semiconductor product and test engineering"
+    evidence_sentence = evidence[0] if evidence else "My background includes semiconductor product development, technical debug, and cross-functional execution."
+
+    gap_sentence = ""
+    if gaps:
+        gap_sentence = (
+            f" Where the role requests additional exposure such as {', '.join(gaps[:3])}, "
+            "I would approach those areas with a strong learning mindset and adjacent technical experience."
+        )
+
+    location_sentence = f" in {location}" if location else ""
+    return (
+        f"Dear {company} Hiring Team,\n\n"
+        f"I am applying for the {title} role{location_sentence}. {summary}\n\n"
+        f"My background is especially relevant in {skills}. One example from my resume is: {evidence_sentence}\n\n"
+        "I would welcome the opportunity to bring this combination of semiconductor engineering, structured problem solving, "
+        f"and data-driven execution to {company}.{gap_sentence}\n\n"
+        "Thank you for your consideration. I would be pleased to discuss how my experience can support the team.\n\n"
+        "Sincerely,\n"
+        "Nahid Saberi"
+    )
+
+
+def build_smart_apply_package(job: dict, resume_text: str) -> SmartApplyPackage:
+    matched = _matched_skills(job, resume_text)
+    gaps = _possible_gaps(job, resume_text)
+    evidence = _evidence_bullets(resume_text, matched)
+    summary = _summary(job, matched, evidence)
+    coach = generate_career_coach(job, resume_text)
+    cover_letter = _cover_letter(job, summary, matched, evidence, gaps)
+
+    return SmartApplyPackage(
+        title=str(job.get("title", "Job") or "Job"),
+        company=str(job.get("company", "Company") or "Company"),
+        tailored_summary=summary,
+        keywords_to_emphasize=matched,
+        evidence_bullets=evidence,
+        possible_gaps=gaps,
+        cover_letter=cover_letter,
+        interview_questions=coach.get("interview_questions", [])[:5],
+    )
+
+
+def smart_apply_text(package: SmartApplyPackage) -> str:
+    def bullets(items: list[str], empty: str) -> str:
+        return "\n".join(f"- {item}" for item in items) if items else f"- {empty}"
+
+    return (
+        f"SMART APPLY PACKAGE\n{package.title} — {package.company}\n\n"
+        "TAILORED PROFESSIONAL SUMMARY\n"
+        f"{package.tailored_summary}\n\n"
+        "KEYWORDS TO EMPHASIZE\n"
+        f"{bullets(package.keywords_to_emphasize, 'No verified overlapping keywords detected.')}\n\n"
+        "RESUME EVIDENCE TO PRIORITIZE\n"
+        f"{bullets(package.evidence_bullets, 'Review the resume and select the most relevant truthful accomplishments.')}\n\n"
+        "POSSIBLE GAPS — DO NOT CLAIM WITHOUT EXPERIENCE\n"
+        f"{bullets(package.possible_gaps, 'No major gaps detected from available text.')}\n\n"
+        "COVER LETTER DRAFT\n"
+        f"{package.cover_letter}\n\n"
+        "LIKELY INTERVIEW QUESTIONS\n"
+        f"{bullets(package.interview_questions, 'No questions generated.')}\n"
+    )
+
+
+def smart_apply_docx_bytes(package: SmartApplyPackage) -> bytes:
+    document = Document()
+    document.add_heading("Smart Apply Package", level=0)
+    document.add_paragraph(f"{package.title} — {package.company}")
+
+    document.add_heading("Tailored Professional Summary", level=1)
+    document.add_paragraph(package.tailored_summary)
+
+    document.add_heading("Keywords to Emphasize", level=1)
+    if package.keywords_to_emphasize:
+        for item in package.keywords_to_emphasize:
+            document.add_paragraph(item, style="List Bullet")
+    else:
+        document.add_paragraph("No verified overlapping keywords detected.")
+
+    document.add_heading("Resume Evidence to Prioritize", level=1)
+    for item in package.evidence_bullets:
+        document.add_paragraph(item, style="List Bullet")
+
+    document.add_heading("Possible Gaps", level=1)
+    document.add_paragraph("Do not claim these skills unless they are supported by your actual experience.")
+    if package.possible_gaps:
+        for item in package.possible_gaps:
+            document.add_paragraph(item, style="List Bullet")
+    else:
+        document.add_paragraph("No major gaps detected from available text.")
+
+    document.add_heading("Cover Letter Draft", level=1)
+    for paragraph in package.cover_letter.split("\n\n"):
+        document.add_paragraph(paragraph)
+
+    document.add_heading("Likely Interview Questions", level=1)
+    for question in package.interview_questions:
+        document.add_paragraph(question, style="List Number")
+
+    stream = BytesIO()
+    document.save(stream)
+    return stream.getvalue()
+
+
+def safe_filename(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value.strip())
+    return cleaned.strip("_") or "smart_apply"

@@ -8,6 +8,9 @@ from job_sources.queries import build_queries, make_search_links, make_google_si
 from career_connectors.native import search_native_company, companies_with_native_connectors, should_search_company_query
 from resume.parser import extract_resume_text
 from resume.scorer import add_scores, has_excluded_keywords, is_bay_area
+from resume.smart_apply import (
+    build_smart_apply_package, smart_apply_text, smart_apply_docx_bytes, safe_filename
+)
 from utils.career_coach import generate_career_coach
 from utils.secrets import get_secret
 from utils.parallel import run_parallel
@@ -533,6 +536,75 @@ with tab1:
                 st.markdown("**Interview questions**")
                 for idx, question in enumerate(coach["interview_questions"], start=1):
                     st.markdown(f"{idx}. {question}")
+
+                st.markdown("---")
+                smart_key = f"smart_apply_{row.get('job_id', row.name)}"
+                if st.button("📄 Smart Apply", key=f"smart_apply_button_{row.get('job_id', row.name)}"):
+                    st.session_state[smart_key] = True
+
+                if st.session_state.get(smart_key):
+                    package = build_smart_apply_package(row.to_dict(), resume_text)
+                    st.markdown("#### Smart Apply Package")
+                    st.caption("Rule-based and grounded only in the uploaded resume and available job text. Review before using.")
+
+                    st.markdown("**Tailored professional summary**")
+                    st.write(package.tailored_summary)
+
+                    st.markdown("**Keywords to emphasize**")
+                    if package.keywords_to_emphasize:
+                        st.write(", ".join(package.keywords_to_emphasize))
+                    else:
+                        st.write("No verified overlapping keywords detected.")
+
+                    st.markdown("**Resume evidence to prioritize**")
+                    for item in package.evidence_bullets:
+                        st.markdown(f"- {item}")
+
+                    st.markdown("**Possible gaps — do not claim without experience**")
+                    if package.possible_gaps:
+                        for item in package.possible_gaps:
+                            st.markdown(f"- {item}")
+                    else:
+                        st.write("No major gaps detected from available text.")
+
+                    st.markdown("**Cover letter draft**")
+                    st.text_area(
+                        "Review and edit before using",
+                        value=package.cover_letter,
+                        height=300,
+                        key=f"cover_letter_{row.get('job_id', row.name)}",
+                    )
+
+                    st.markdown("**Likely interview questions**")
+                    for q_idx, question in enumerate(package.interview_questions, start=1):
+                        st.markdown(f"{q_idx}. {question}")
+
+                    base_name = safe_filename(f"{package.company}_{package.title}")
+                    col_txt, col_docx, col_letter = st.columns(3)
+                    with col_txt:
+                        st.download_button(
+                            "Download package TXT",
+                            smart_apply_text(package).encode("utf-8"),
+                            f"{base_name}_smart_apply.txt",
+                            "text/plain",
+                            key=f"smart_txt_{row.get('job_id', row.name)}",
+                        )
+                    with col_docx:
+                        st.download_button(
+                            "Download package DOCX",
+                            smart_apply_docx_bytes(package),
+                            f"{base_name}_smart_apply.docx",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            key=f"smart_docx_{row.get('job_id', row.name)}",
+                        )
+                    with col_letter:
+                        st.download_button(
+                            "Download cover letter TXT",
+                            package.cover_letter.encode("utf-8"),
+                            f"{base_name}_cover_letter.txt",
+                            "text/plain",
+                            key=f"smart_letter_{row.get('job_id', row.name)}",
+                        )
 
                 st.write(row["description"][:1500] + "...")
 
