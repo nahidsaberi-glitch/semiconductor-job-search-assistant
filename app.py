@@ -16,9 +16,9 @@ from utils.secrets import get_secret
 from utils.parallel import run_parallel
 from tracker.job_tracker import (
     STATUSES, merge_jobs_with_tracker, update_job_status, tracker_summary,
-    tracker_dataframe_records, status_rank_adjustment
+    tracker_dataframe_records
 )
-from tracker.search_cache import load_last_search, save_last_search, clear_last_search
+from tracker.search_cache import save_last_search, load_last_search, clear_last_search
 
 # Company-name aliases used to keep results intuitive when a target company is selected.
 # Example: selecting "Intel" should keep "Intel Corporation" and Adzuna rows whose
@@ -76,16 +76,24 @@ def _selected_company_aliases(selected_companies: list[str]) -> set[str]:
 
 
 def _apply_tracker_ranking(df: pd.DataFrame) -> pd.DataFrame:
-    """Apply status-aware ranking adjustments and normalize final scores."""
+    """Normalize and sort by job-match score only.
+
+    Application status is tracking metadata and never changes a job's score.
+    """
     df = df.copy()
     if "raw_score" not in df.columns:
-        df["raw_score"] = df["final_score"]
+        df["raw_score"] = pd.to_numeric(df.get("final_score", 0), errors="coerce").fillna(0)
+
+    # Remove any old status adjustment from cached rows created by earlier versions.
     if "tracker_adjustment" in df.columns:
+        old_adjustment = pd.to_numeric(df["tracker_adjustment"], errors="coerce").fillna(0)
         df["raw_score"] = (
-            df["raw_score"].astype(float) - df["tracker_adjustment"].astype(float)
+            pd.to_numeric(df["raw_score"], errors="coerce").fillna(0) - old_adjustment
         ).clip(lower=0)
-    df["tracker_adjustment"] = df.get("status", "New").apply(status_rank_adjustment)
-    df["raw_score"] = (df["raw_score"].astype(float) + df["tracker_adjustment"].astype(float)).clip(lower=0)
+
+    df["tracker_adjustment"] = 0
+    df["raw_score"] = pd.to_numeric(df["raw_score"], errors="coerce").fillna(0).clip(lower=0)
+
     max_raw_score = float(df["raw_score"].max() or 0)
     if max_raw_score > 0:
         df["final_score"] = (df["raw_score"] / max_raw_score * 100).round().astype(int)
@@ -131,8 +139,7 @@ def _process_status_edits(edited_df: pd.DataFrame, full_df: pd.DataFrame) -> tup
         update_job_status(full_df.at[idx, "job_id"], new_status)
         full_df.at[idx, "status"] = new_status
         changed = True
-    if changed:
-        full_df = _apply_tracker_ranking(full_df)
+    # Status changes never affect match score or ranking.
     return full_df, changed
 
 
@@ -151,484 +158,183 @@ def _process_tracker_status_edits(edited_df: pd.DataFrame, full_df: pd.DataFrame
     return changed
 
 
-def matches_selected_company(job: dict, selected_companies: list[str]) -> bool:
-    """Return True when a job belongs to one of the selected target companies.
 
-    This is intentionally applied to Adzuna results too. If the user selects Intel,
-    they expect Intel-only results, not every Adzuna job that matched the keywords.
-    Native/direct connector rows are already tied to the selected company, but this
-    extra check also protects against noisy provider results.
-    """
-    if not selected_companies:
-        return True
+STATUS_SECTION_INFO = {
+    "New": ("🟢", "New Jobs", "new-jobs"),
+    "Saved": ("🔵", "Saved Jobs", "saved-jobs"),
+    "Applied": ("🟠", "Applied Jobs", "applied-jobs"),
+    "Interview": ("🟣", "Interview Jobs", "interview-jobs"),
+    "Offer": ("🎉", "Offers", "offer-jobs"),
+    "Rejected": ("🔴", "Rejected Jobs", "rejected-jobs"),
+}
 
-    company_text = _normalize_company_name(job.get("company", ""))
-    title_text = _normalize_company_name(job.get("title", ""))
-    description_text = _normalize_company_name(job.get("description", ""))
-    source_query_text = _normalize_company_name(job.get("source_query", ""))
-    aliases = _selected_company_aliases(selected_companies)
 
-    # Direct career-search placeholder rows often have the target company in the
-    # source_query/title, even if the company field is sparse. Real ATS rows should
-    # match in the company field first.
-    return any(
-        alias == company_text
-        or alias in company_text
-        or company_text in alias
-        or alias in source_query_text
-        or alias in title_text[:80]
-        or alias in description_text[:200]
-        for alias in aliases
-    )
+def _save_search_state(df: pd.DataFrame, meta: dict | None = None) -> None:
+    """Persist the current search so Streamlit reruns or restarts do not clear it."""
+    save_last_search(df.to_dict("records"), meta or {})
 
-st.set_page_config(page_title="Semiconductor Career Assistant", page_icon="🔎", layout="wide")
 
-# Restore the most recent search whenever Streamlit starts a fresh browser session.
-# This prevents status edits, inactivity, or app restarts from leaving an empty page.
-if "search_results_df" not in st.session_state:
-    cached_rows, cached_meta = load_last_search()
-    st.session_state["search_results_df"] = pd.DataFrame(cached_rows) if cached_rows else None
-    st.session_state["search_results_meta"] = cached_meta
-
-st.title("🔎 Semiconductor Career Assistant")
-st.caption("Version 5.0 — Personalized ranking preferences + direct company career search. No SerpAPI needed.")
-
-with st.sidebar:
-    st.header("Search Setup")
-    location = st.text_input("Location", value="San Jose, CA")
-
-    selected_paths = st.multiselect(
-        "Career paths",
-        options=list(CAREER_PATHS.keys()),
-        default=[
-            "DFT / Test Engineering",
-            "Product Engineering",
-            "Validation Engineering",
-            "Reliability Engineering",
-            "Manufacturing / NPI"
-        ]
-    )
-
-    selected_companies = st.multiselect(
-        "Target companies",
-        options=TARGET_COMPANIES,
-        default=[
-            "Intel", "AMD", "NVIDIA", "Apple", "KLA", "Applied Materials",
-            "Lam Research", "SiTime", "Micron", "Texas Instruments",
-            "Advantest", "Teradyne", "Cadence", "Synopsys", "Keysight"
-        ]
-    )
-
-    custom_keywords = st.text_area(
-        "Custom keywords",
-        value="scan, ATPG, MBIST, JTAG, wafer sort, ATE, Python, JMP, SQL",
-        help="Add keywords separated by commas or new lines."
-    )
-
-    exclude_keywords = st.text_area(
-        "Exclude keywords",
-        value="intern, internship, manager, director",
-        help="Jobs containing these words will be removed."
-    )
-
-    st.subheader("Sources")
-    use_adzuna = st.checkbox("Search Adzuna", value=True)
-    use_company_sites = st.checkbox("Search official company career feeds (native connectors)", value=True)
-
-    st.subheader("Filters")
-    bay_area_only = st.checkbox("Bay Area only", value=False)
-    remote_only = st.checkbox("Remote only", value=False)
-    hybrid_only = st.checkbox("Hybrid only", value=False)
-
-    st.subheader("Ranking Preferences")
-    st.caption("Choose what should rise to the top. These are ranking boosts, not hard filters.")
-    prefer_bay_area_first = st.checkbox("Bay Area first", value=True)
-    location_weight = st.select_slider(
-        "Bay Area/location weight",
-        options=["Low", "Medium", "High"],
-        value="Medium",
-        help="High strongly pushes Bay Area and California jobs above international roles."
-    )
-    prefer_intel_experience = st.checkbox("Intel experience weighting", value=True)
-    prefer_dft_test_product = st.checkbox("DFT/Test/Product Engineering boost", value=True)
-    prefer_python_jmp_sql = st.checkbox("Python/JMP/SQL boost", value=True)
-    target_levels = st.multiselect(
-        "🎯 Target Career Level",
-        [
-            "Engineer",
-            "Senior Engineer",
-            "Staff Engineer",
-            "Principal Engineer",
-            "Director / Manager",
-        ],
-        default=["Engineer", "Senior Engineer"],
-        help="Adjusts ranking only. It does not hide jobs."
-    )
-    prefer_recent_postings = st.checkbox("Recent postings ranked higher, if date is available", value=False)
-    prefer_direct_company_jobs = st.checkbox("Official company jobs first", value=True)
-    advanced_results_view = st.checkbox(
-        "Advanced results view",
-        value=False,
-        help="Show raw score, boosts, missing keywords, and score explanation columns."
-    )
-
-    st.subheader("Application Tracking")
-    show_applied_jobs = st.checkbox("Show applied jobs", value=False)
-    show_rejected_jobs = st.checkbox("Show rejected jobs", value=False)
-    if st.button("Clear saved search results", help="Keeps your application tracker, but removes the cached search list."):
-        clear_last_search()
-        st.session_state["search_results_df"] = None
-        st.session_state["search_results_meta"] = {}
-        st.rerun()
-
-    ranking_preferences = {
-        "bay_area_first": prefer_bay_area_first,
-        "location_weight": location_weight,
-        "intel_experience_weighting": prefer_intel_experience,
-        "dft_test_product_boost": prefer_dft_test_product,
-        "python_jmp_sql_boost": prefer_python_jmp_sql,
-        "target_levels": target_levels,
-        "recent_postings_boost": prefer_recent_postings,
-        "direct_company_jobs_first": prefer_direct_company_jobs,
-    }
-
-    st.subheader("Search controls")
-    include_company_queries = st.checkbox("Include company-specific searches", value=True)
-    results_per_query = st.slider("Results per query", min_value=5, max_value=50, value=10, step=5)
-    max_queries = st.slider("Maximum searches to run", min_value=10, max_value=200, value=100, step=10)
-
-st.subheader("Resume")
-uploaded_resume = st.file_uploader("Upload resume", type=["txt", "pdf", "docx"])
-uploaded_text = extract_resume_text(uploaded_resume)
-
-resume_text = st.text_area(
-    "Paste or edit resume text",
-    value=uploaded_text,
-    height=220,
-    placeholder="Paste your resume here..."
-)
-
-tab1, tab2, tab3, tab4 = st.tabs(["Search Jobs", "Search Links", "Manual Job Match", "Tracker"])
-
-with tab1:
-    st.markdown("### Search and rank jobs")
-
-    if use_company_sites:
-        supported = companies_with_native_connectors()
-        unsupported = [c for c in selected_companies if c not in supported]
-        st.success(f"Native career connectors enabled for: {', '.join([c for c in selected_companies if c in supported]) or 'none selected'}. No SerpAPI key is required.")
-        if unsupported:
-            st.caption(f"Not yet native-connected: {', '.join(unsupported[:12])}{'...' if len(unsupported) > 12 else ''}")
-
-    if st.button("Search Jobs"):
-        if not resume_text.strip():
-            st.warning("Please upload or paste your resume first.")
-        elif not selected_paths:
-            st.warning("Please select at least one career path.")
-        elif not use_adzuna and not use_company_sites:
-            st.warning("Please select at least one job source.")
-        else:
-            queries = build_queries(selected_paths, selected_companies, include_company_queries)[:max_queries]
-            st.write(f"Running {len(queries)} searches...")
-            all_jobs = []
-
-            search_errors = []
-            progress_text = st.empty()
-            progress_bar = st.progress(0)
-
-            def _search_native(task):
-                company, query = task
-                jobs = search_native_company(
-                    company=company,
-                    query=query,
-                    location=location,
-                    limit=min(results_per_query, 20),
-                )
-                return company, query, jobs
-
-            with st.spinner("Searching jobs..."):
-                # Keep Adzuna sequential and unchanged. This avoids touching API-key behavior.
-                for query in queries:
-                    if use_adzuna:
-                        if get_secret("ADZUNA_APP_ID") and get_secret("ADZUNA_APP_KEY"):
-                            try:
-                                raw_jobs = search_adzuna(query, location, results_per_page=results_per_query)
-                                for raw in raw_jobs:
-                                    all_jobs.append(normalize_adzuna_job(raw, query))
-                            except Exception as e:
-                                search_errors.append(f"Adzuna search failed for '{query}': {e}")
-                        else:
-                            search_errors.append("Adzuna is selected, but ADZUNA_APP_ID or ADZUNA_APP_KEY is missing.")
-                            break
-
-                # Step 1 upgrade: search native company feeds in parallel.
-                if use_company_sites:
-                    native_tasks = [
-                        (company, query)
-                        for query in queries
-                        for company in selected_companies
-                        if should_search_company_query(company, query)
-                    ]
-
-                    def _update_native_progress(completed, total, task):
-                        progress_text.write(f"Searching official company feeds... {completed}/{total}")
-                        progress_bar.progress(completed / total)
-
-                    native_results, native_errors = run_parallel(
-                        native_tasks,
-                        _search_native,
-                        max_workers=12,
-                        progress_callback=_update_native_progress,
-                    )
-
-                    for _company, _query, jobs in native_results:
-                        all_jobs.extend(jobs)
-
-                    for msg in native_errors:
-                        search_errors.append(f"Native connector failed: {msg}")
-
-            progress_text.empty()
-            progress_bar.empty()
-
-            if search_errors:
-                with st.expander("Search warnings"):
-                    for msg in search_errors[:25]:
-                        st.warning(msg)
-                    if len(search_errors) > 25:
-                        st.caption(f"{len(search_errors) - 25} more warnings hidden.")
-
-            scored_jobs = []
-            company_filtered_removed = 0
-            for job in all_jobs:
-                if selected_companies and not matches_selected_company(job, selected_companies):
-                    company_filtered_removed += 1
-                    continue
-
-                job_text = f"{job['title']} {job['company']} {job['location']} {job['description']}"
-                if has_excluded_keywords(job_text, exclude_keywords):
-                    continue
-                if bay_area_only and not is_bay_area(job["location"], job["description"]):
-                    continue
-                if remote_only and "remote" not in job_text.lower():
-                    continue
-                if hybrid_only and "hybrid" not in job_text.lower():
-                    continue
-                scored_jobs.append(add_scores(job, resume_text, selected_paths, custom_keywords, ranking_preferences))
-
-            if not scored_jobs:
-                st.warning("No jobs found. Try fewer filters, broader location, or another source.")
-            else:
-                before_dedupe = len(scored_jobs)
-                df = pd.DataFrame(scored_jobs).drop_duplicates(subset=["title", "company", "location", "apply_link"])
-                duplicates_removed = before_dedupe - len(df)
-
-                # Merge persistent tracker status into the result set.
-                tracked_jobs, newly_seen_count = merge_jobs_with_tracker(df.to_dict("records"))
-                df = pd.DataFrame(tracked_jobs)
-
-                df = _apply_tracker_ranking(df)
-                filtered_df = _filter_results_by_status(df, show_applied_jobs, show_rejected_jobs)
-
-                company_filter_msg = (
-                    f" Removed {company_filtered_removed} results from non-selected companies."
-                    if selected_companies and company_filtered_removed
-                    else ""
-                )
-                search_meta = {
-                    "count": len(filtered_df),
-                    "newly_seen_count": newly_seen_count,
-                    "duplicates_removed": duplicates_removed,
-                    "company_filter_msg": company_filter_msg,
-                }
-                st.session_state["search_results_df"] = df
-                st.session_state["search_results_meta"] = search_meta
-                save_last_search(df.to_dict("records"), search_meta)
-
+def _load_cached_search_into_session() -> None:
     if st.session_state.get("search_results_df") is not None:
         stored_df = st.session_state["search_results_df"].copy()
-        df = _filter_results_by_status(stored_df, show_applied_jobs, show_rejected_jobs)
+        stored_df = _apply_tracker_ranking(stored_df)
+        st.session_state["search_results_df"] = stored_df
 
         meta = st.session_state.get("search_results_meta", {})
         if meta:
             st.success(
-                f"Found {meta.get('count', len(df))} unique results after filters. "
+                f"Found {len(stored_df)} current search results. "
                 f"Newly seen jobs: {meta.get('newly_seen_count', 0)}. "
                 f"Removed {meta.get('duplicates_removed', 0)} duplicates."
                 f"{meta.get('company_filter_msg', '')}"
             )
 
-        if meta.get("saved_at"):
-            st.caption(f"Restored saved search from {meta['saved_at']}")
-
-        if "apply_link" in df.columns:
-            df["apply"] = df["apply_link"]
+        combined_df = _combined_status_rows(stored_df)
+        if combined_df.empty:
+            st.info("No jobs available.")
         else:
-            df["apply"] = ""
+            # Keep scores independent of status. Historical rows without a score
+            # appear after scored rows within their own status section.
+            if "final_score" in combined_df.columns:
+                combined_df["_sort_score"] = pd.to_numeric(
+                    combined_df["final_score"], errors="coerce"
+                ).fillna(-1)
+                combined_df = combined_df.sort_values("_sort_score", ascending=False)
+                combined_df = combined_df.drop(columns=["_sort_score"])
 
-        if advanced_results_view:
-            display_cols = [
-                "final_score", "raw_score", "base_match_score", "company_boost",
-                "preference_bonus", "role_relevance_adjustment", "tracker_adjustment", "source",
-                "status", "is_new_today", "title", "company", "location", "work_mode", "bay_area_match",
-                "source_query", "matched_keywords", "missing_keywords",
-                "score_explanation", "apply", "notes", "job_id"
-            ]
-        else:
-            display_cols = [
-                "final_score", "status", "is_new_today", "company", "title", "location", "work_mode",
-                "bay_area_match", "source", "matched_keywords", "apply"
-            ]
+            counts = {
+                status: int((combined_df["status"] == status).sum())
+                for status in STATUSES
+            }
+            counts["New"] = min(counts.get("New", 0), new_jobs_target)
 
-        display_cols = [c for c in display_cols if c in df.columns]
-        display_df = df[display_cols].copy()
-        edited_df = st.data_editor(
-            display_df,
-            use_container_width=True,
-            hide_index=True,
-            column_config=_results_column_config(),
-            disabled=[c for c in display_cols if c != "status"],
-            key="search_results_editor",
-        )
-        stored_df, status_changed = _process_status_edits(edited_df, stored_df)
-        if status_changed:
-            st.session_state["search_results_df"] = stored_df
-            save_last_search(
-                stored_df.to_dict("records"),
-                st.session_state.get("search_results_meta", {}),
-            )
-            st.rerun()
+            st.markdown("### Job Status Dashboard")
+            st.caption("Click a card to jump directly to its table.")
+            _dashboard_links(counts)
 
-        df = _filter_results_by_status(stored_df, show_applied_jobs, show_rejected_jobs)
-        if "apply_link" in df.columns:
-            df["apply"] = df["apply_link"]
-        else:
-            df["apply"] = ""
+            new_df = combined_df[combined_df["status"] == "New"].head(new_jobs_target)
+            status_frames = {
+                "New": new_df,
+                "Saved": combined_df[combined_df["status"] == "Saved"],
+                "Applied": combined_df[combined_df["status"] == "Applied"],
+                "Interview": combined_df[combined_df["status"] == "Interview"],
+                "Offer": combined_df[combined_df["status"] == "Offer"],
+                "Rejected": combined_df[combined_df["status"] == "Rejected"],
+            }
 
-        st.download_button(
-            "Download Excel",
-            to_excel_bytes(df),
-            "semiconductor_career_results_v3_0.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-        st.download_button(
-            "Download CSV",
-            df.to_csv(index=False).encode("utf-8"),
-            "semiconductor_career_results_v3_0.csv",
-            "text/csv"
-        )
+            changed = False
+            for status in STATUSES:
+                changed = _render_status_table(
+                    status_frames[status],
+                    status=status,
+                    advanced=advanced_results_view,
+                    expanded=(status == "New"),
+                ) or changed
 
-        st.markdown("### Top matches")
-        for _, row in df.head(10).iterrows():
-            apply_url = str(row.get("apply_link", "") or "")
-            expander_title = f"{row['final_score']}% — {row['title']} — {row['company']}"
-            with st.expander(expander_title):
-                if apply_url:
-                    st.markdown(f"### [{row['title']}]({apply_url})")
-                else:
-                    st.markdown(f"### {row['title']}")
-                st.write(f"**Status:** {row.get('status', 'New')}")
-                st.write(f"**Company:** {row['company']}")
-                st.write(f"**Source:** {row['source']}")
-                st.write(f"**Location:** {row['location']}")
-                st.write(f"**Why this score:** {row.get('score_explanation', '')}")
-                st.write(f"**Work mode:** {row['work_mode']}")
-                st.write(f"**Source query:** {row['source_query']}")
-                st.write(f"**Matched keywords:** {row['matched_keywords']}")
-                if advanced_results_view:
-                    st.write(f"**Missing keywords:** {row['missing_keywords']}")
-                if apply_url:
-                    st.markdown(f"**Apply:** [🔗 Open job posting]({apply_url})")
-                else:
-                    st.write("**Apply:** No link available")
+            if changed:
+                st.rerun()
 
-                coach = generate_career_coach(row.to_dict(), resume_text)
-                st.markdown("---")
-                st.markdown("#### Career Coach")
-                st.markdown("**Match summary**")
-                st.write(coach["match_summary"])
-                st.markdown("**Strengths**")
-                for item in coach["strengths"]:
-                    st.markdown(f"- {item}")
-                st.markdown("**Gaps**")
-                for item in coach["gaps"]:
-                    st.markdown(f"- {item}")
-                st.markdown("**Resume tips**")
-                for item in coach["resume_tips"]:
-                    st.markdown(f"- {item}")
-                st.markdown("**Interview questions**")
-                for idx, question in enumerate(coach["interview_questions"], start=1):
-                    st.markdown(f"{idx}. {question}")
-
-                st.markdown("---")
-                smart_key = f"smart_apply_{row.get('job_id', row.name)}"
-                if st.button("📄 Smart Apply", key=f"smart_apply_button_{row.get('job_id', row.name)}"):
-                    st.session_state[smart_key] = True
-
-                if st.session_state.get(smart_key):
-                    package = build_smart_apply_package(row.to_dict(), resume_text)
-                    st.markdown("#### Smart Apply Package")
-                    st.caption("Rule-based and grounded only in the uploaded resume and available job text. Review before using.")
-
-                    st.markdown("**Tailored professional summary**")
-                    st.write(package.tailored_summary)
-
-                    st.markdown("**Keywords to emphasize**")
-                    if package.keywords_to_emphasize:
-                        st.write(", ".join(package.keywords_to_emphasize))
+            st.markdown("### Top new matches")
+            for _, row in new_df.head(10).iterrows():
+                apply_url = str(row.get("apply_link", "") or "")
+                expander_title = f"{row.get('final_score', '')}% — {row.get('title', '')} — {row.get('company', '')}"
+                with st.expander(expander_title):
+                    if apply_url:
+                        st.markdown(f"### [{row.get('title', '')}]({apply_url})")
                     else:
-                        st.write("No verified overlapping keywords detected.")
+                        st.markdown(f"### {row.get('title', '')}")
+                    st.write(f"**Status:** {row.get('status', 'New')}")
+                    st.write(f"**Company:** {row.get('company', '')}")
+                    st.write(f"**Source:** {row.get('source', '')}")
+                    st.write(f"**Location:** {row.get('location', '')}")
+                    st.write(f"**Why this score:** {row.get('score_explanation', '')}")
+                    st.write(f"**Work mode:** {row.get('work_mode', '')}")
+                    st.write(f"**Matched keywords:** {row.get('matched_keywords', '')}")
+                    if apply_url:
+                        st.markdown(f"**Apply:** [🔗 Open job posting]({apply_url})")
 
-                    st.markdown("**Resume evidence to prioritize**")
-                    for item in package.evidence_bullets:
+                    coach = generate_career_coach(row.to_dict(), resume_text)
+                    st.markdown("---")
+                    st.markdown("#### Career Coach")
+                    st.markdown("**Match summary**")
+                    st.write(coach["match_summary"])
+                    st.markdown("**Strengths**")
+                    for item in coach["strengths"]:
                         st.markdown(f"- {item}")
+                    st.markdown("**Gaps**")
+                    for item in coach["gaps"]:
+                        st.markdown(f"- {item}")
+                    st.markdown("**Resume tips**")
+                    for item in coach["resume_tips"]:
+                        st.markdown(f"- {item}")
+                    st.markdown("**Interview questions**")
+                    for idx, question in enumerate(coach["interview_questions"], start=1):
+                        st.markdown(f"{idx}. {question}")
 
-                    st.markdown("**Possible gaps — do not claim without experience**")
-                    if package.possible_gaps:
-                        for item in package.possible_gaps:
+                    st.markdown("---")
+                    smart_key = f"smart_apply_{row.get('job_id', row.name)}"
+                    if st.button("📄 Smart Apply", key=f"smart_apply_button_{row.get('job_id', row.name)}"):
+                        st.session_state[smart_key] = True
+
+                    if st.session_state.get(smart_key):
+                        package = build_smart_apply_package(row.to_dict(), resume_text)
+                        st.markdown("#### Smart Apply Package")
+                        st.caption("Rule-based and grounded only in the uploaded resume and available job text. Review before using.")
+                        st.markdown("**Tailored professional summary**")
+                        st.write(package.tailored_summary)
+                        st.markdown("**Keywords to emphasize**")
+                        st.write(", ".join(package.keywords_to_emphasize) if package.keywords_to_emphasize else "No verified overlapping keywords detected.")
+                        st.markdown("**Resume evidence to prioritize**")
+                        for item in package.evidence_bullets:
                             st.markdown(f"- {item}")
-                    else:
-                        st.write("No major gaps detected from available text.")
-
-                    st.markdown("**Cover letter draft**")
-                    st.text_area(
-                        "Review and edit before using",
-                        value=package.cover_letter,
-                        height=300,
-                        key=f"cover_letter_{row.get('job_id', row.name)}",
-                    )
-
-                    st.markdown("**Likely interview questions**")
-                    for q_idx, question in enumerate(package.interview_questions, start=1):
-                        st.markdown(f"{q_idx}. {question}")
-
-                    base_name = safe_filename(f"{package.company}_{package.title}")
-                    col_txt, col_docx, col_letter = st.columns(3)
-                    with col_txt:
-                        st.download_button(
-                            "Download package TXT",
-                            smart_apply_text(package).encode("utf-8"),
-                            f"{base_name}_smart_apply.txt",
-                            "text/plain",
-                            key=f"smart_txt_{row.get('job_id', row.name)}",
+                        st.markdown("**Possible gaps — do not claim without experience**")
+                        if package.possible_gaps:
+                            for item in package.possible_gaps:
+                                st.markdown(f"- {item}")
+                        else:
+                            st.write("No major gaps detected from available text.")
+                        st.markdown("**Cover letter draft**")
+                        st.text_area(
+                            "Review and edit before using",
+                            value=package.cover_letter,
+                            height=300,
+                            key=f"cover_letter_{row.get('job_id', row.name)}",
                         )
-                    with col_docx:
-                        st.download_button(
-                            "Download package DOCX",
-                            smart_apply_docx_bytes(package),
-                            f"{base_name}_smart_apply.docx",
-                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            key=f"smart_docx_{row.get('job_id', row.name)}",
-                        )
-                    with col_letter:
-                        st.download_button(
-                            "Download cover letter TXT",
-                            package.cover_letter.encode("utf-8"),
-                            f"{base_name}_cover_letter.txt",
-                            "text/plain",
-                            key=f"smart_letter_{row.get('job_id', row.name)}",
-                        )
+                        st.markdown("**Likely interview questions**")
+                        for q_idx, question in enumerate(package.interview_questions, start=1):
+                            st.markdown(f"{q_idx}. {question}")
 
-                st.write(row["description"][:1500] + "...")
+                        base_name = safe_filename(f"{package.company}_{package.title}")
+                        col_txt, col_docx, col_letter = st.columns(3)
+                        with col_txt:
+                            st.download_button(
+                                "Download package TXT",
+                                smart_apply_text(package).encode("utf-8"),
+                                f"{base_name}_smart_apply.txt",
+                                "text/plain",
+                                key=f"smart_txt_{row.get('job_id', row.name)}",
+                            )
+                        with col_docx:
+                            st.download_button(
+                                "Download package DOCX",
+                                smart_apply_docx_bytes(package),
+                                f"{base_name}_smart_apply.docx",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                key=f"smart_docx_{row.get('job_id', row.name)}",
+                            )
+                        with col_letter:
+                            st.download_button(
+                                "Download cover letter TXT",
+                                package.cover_letter.encode("utf-8"),
+                                f"{base_name}_cover_letter.txt",
+                                "text/plain",
+                                key=f"smart_letter_{row.get('job_id', row.name)}",
+                            )
+
+                    description = str(row.get("description", "") or "")
+                    if description:
+                        st.write(description[:1500] + ("..." if len(description) > 1500 else ""))
+
 
 with tab2:
     st.markdown("### Search links")
