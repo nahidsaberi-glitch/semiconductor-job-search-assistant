@@ -34,16 +34,10 @@ def make_job_id(job: dict) -> str:
     apply_link = _clean(job.get("apply_link") or job.get("apply") or "")
     if apply_link:
         try:
-            parts = urlsplit(apply_link)
-            key = urlunsplit((
-                parts.scheme.lower(),
-                parts.netloc.lower(),
-                parts.path.rstrip("/"),
-                "",
-                "",
-            )) or apply_link.lower().rstrip("/")
+            parts=urlsplit(apply_link)
+            key=urlunsplit((parts.scheme.lower(),parts.netloc.lower(),parts.path.rstrip("/"),"","")) or apply_link.lower().rstrip("/")
         except Exception:
-            key = apply_link.lower().split("?", 1)[0].split("#", 1)[0].rstrip("/")
+            key=apply_link.lower().split("?",1)[0].split("#",1)[0].rstrip("/")
     else:
         key = "|".join([
             _clean(job.get("company")).lower(),
@@ -108,17 +102,13 @@ def merge_jobs_with_tracker(jobs: List[dict]) -> Tuple[List[dict], int]:
             rec = tracker[job_id]
             rec["last_seen"] = today
             # Keep latest display info but preserve user fields.
-            for field in [
-                "company", "title", "location", "apply_link", "source",
-                "matched_keywords", "work_mode", "bay_area_match",
-                "description", "source_query",
-            ]:
-                val = _clean(job.get(field)) if field != "apply_link" else _clean(job.get("apply_link") or job.get("apply"))
+            for field in ["company","title","location","apply_link","source","matched_keywords","work_mode","bay_area_match","description","source_query"]:
+                val=_clean(job.get(field)) if field != "apply_link" else _clean(job.get("apply_link") or job.get("apply"))
                 if val:
-                    rec[field] = val
-            for field in ["final_score", "raw_score"]:
+                    rec[field]=val
+            for field in ["final_score","raw_score"]:
                 if job.get(field) is not None:
-                    rec[field] = job.get(field)
+                    rec[field]=job.get(field)
             updated = True
 
         rec = tracker[job_id]
@@ -171,5 +161,5 @@ def tracker_dataframe_records() -> list[dict]:
 
 
 def status_rank_adjustment(status: str) -> int:
-    """Legacy compatibility helper. Application status never affects ranking."""
+    """Legacy helper; status does not affect ranking."""
     return 0
