@@ -18,7 +18,6 @@ from tracker.job_tracker import (
     STATUSES, merge_jobs_with_tracker, update_job_status, tracker_summary,
     tracker_dataframe_records, status_rank_adjustment
 )
-from tracker.search_cache import load_last_search, save_last_search, clear_last_search
 
 # Company-name aliases used to keep results intuitive when a target company is selected.
 # Example: selecting "Intel" should keep "Intel Corporation" and Adzuna rows whose
@@ -183,13 +182,6 @@ def matches_selected_company(job: dict, selected_companies: list[str]) -> bool:
 
 st.set_page_config(page_title="Semiconductor Career Assistant", page_icon="🔎", layout="wide")
 
-# Restore the most recent search whenever Streamlit starts a fresh browser session.
-# This prevents status edits, inactivity, or app restarts from leaving an empty page.
-if "search_results_df" not in st.session_state:
-    cached_rows, cached_meta = load_last_search()
-    st.session_state["search_results_df"] = pd.DataFrame(cached_rows) if cached_rows else None
-    st.session_state["search_results_meta"] = cached_meta
-
 st.title("🔎 Semiconductor Career Assistant")
 st.caption("Version 5.0 — Personalized ranking preferences + direct company career search. No SerpAPI needed.")
 
@@ -273,13 +265,17 @@ with st.sidebar:
     )
 
     st.subheader("Application Tracking")
-    show_applied_jobs = st.checkbox("Show applied jobs", value=False)
-    show_rejected_jobs = st.checkbox("Show rejected jobs", value=False)
-    if st.button("Clear saved search results", help="Keeps your application tracker, but removes the cached search list."):
-        clear_last_search()
-        st.session_state["search_results_df"] = None
-        st.session_state["search_results_meta"] = {}
-        st.rerun()
+    st.caption("Keep these enabled so changing a status does not make the job disappear.")
+    show_applied_jobs = st.checkbox(
+        "Show applied jobs",
+        value=True,
+        help="Turn this off only when you intentionally want to hide jobs already marked Applied.",
+    )
+    show_rejected_jobs = st.checkbox(
+        "Show rejected jobs",
+        value=True,
+        help="Turn this off only when you intentionally want to hide jobs marked Rejected.",
+    )
 
     ranking_preferences = {
         "bay_area_first": prefer_bay_area_first,
@@ -434,15 +430,13 @@ with tab1:
                     if selected_companies and company_filtered_removed
                     else ""
                 )
-                search_meta = {
+                st.session_state["search_results_df"] = df
+                st.session_state["search_results_meta"] = {
                     "count": len(filtered_df),
                     "newly_seen_count": newly_seen_count,
                     "duplicates_removed": duplicates_removed,
                     "company_filter_msg": company_filter_msg,
                 }
-                st.session_state["search_results_df"] = df
-                st.session_state["search_results_meta"] = search_meta
-                save_last_search(df.to_dict("records"), search_meta)
 
     if st.session_state.get("search_results_df") is not None:
         stored_df = st.session_state["search_results_df"].copy()
@@ -456,9 +450,6 @@ with tab1:
                 f"Removed {meta.get('duplicates_removed', 0)} duplicates."
                 f"{meta.get('company_filter_msg', '')}"
             )
-
-        if meta.get("saved_at"):
-            st.caption(f"Restored saved search from {meta['saved_at']}")
 
         if "apply_link" in df.columns:
             df["apply"] = df["apply_link"]
@@ -492,10 +483,6 @@ with tab1:
         stored_df, status_changed = _process_status_edits(edited_df, stored_df)
         if status_changed:
             st.session_state["search_results_df"] = stored_df
-            save_last_search(
-                stored_df.to_dict("records"),
-                st.session_state.get("search_results_meta", {}),
-            )
             st.rerun()
 
         df = _filter_results_by_status(stored_df, show_applied_jobs, show_rejected_jobs)
