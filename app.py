@@ -313,6 +313,18 @@ with st.sidebar:
     ]
     default_companies = [c for c in default_companies if c in ALL_COMPANY_OPTIONS]
 
+    # Apply a newly added company before the multiselect widget is created.
+    # Streamlit does not allow changing a widget's session-state value after
+    # that widget has already been instantiated in the same run.
+    pending_company = st.session_state.pop("pending_added_company", None)
+    if pending_company:
+        existing_selection = list(
+            st.session_state.get("target_companies", default_companies)
+        )
+        if pending_company not in existing_selection:
+            existing_selection.append(pending_company)
+        st.session_state["target_companies"] = existing_selection
+
     selected_companies = st.multiselect(
         "Target companies",
         options=ALL_COMPANY_OPTIONS,
@@ -334,10 +346,9 @@ with st.sidebar:
         if st.button("Add to direct search", key="add_company_url"):
             try:
                 added_name, added_config = save_user_company_url(company_career_url)
-                current_selection = list(st.session_state.get("target_companies", []))
-                if added_name not in current_selection:
-                    current_selection.append(added_name)
-                st.session_state["target_companies"] = current_selection
+                # Store the requested selection under a different key. On the
+                # next rerun it is applied before the multiselect is created.
+                st.session_state["pending_added_company"] = added_name
                 st.success(f"Added {added_name} to direct company search.")
                 st.rerun()
             except ValueError as exc:
