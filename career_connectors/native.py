@@ -6,6 +6,7 @@ from career_connectors.greenhouse import search_greenhouse
 from career_connectors.lever import search_lever
 from career_connectors.sitime import search_sitime
 from career_connectors.direct_site import search_direct_career_site
+from career_connectors.user_companies import load_user_company_connectors
 
 CONNECTOR_FUNCTIONS = {
     "workday": search_workday,
@@ -16,8 +17,15 @@ CONNECTOR_FUNCTIONS = {
 }
 
 
+def all_native_connectors() -> dict[str, dict]:
+    """Built-in connectors plus company URLs added by the user."""
+    connectors = dict(NATIVE_CAREER_CONNECTORS)
+    connectors.update(load_user_company_connectors())
+    return connectors
+
+
 def companies_with_native_connectors() -> list[str]:
-    return sorted(NATIVE_CAREER_CONNECTORS.keys())
+    return sorted(all_native_connectors().keys())
 
 
 
@@ -34,14 +42,14 @@ def should_search_company_query(company: str, query: str) -> bool:
     c = (company or "").strip().lower()
     if not q or not c:
         return True
-    for known_company in NATIVE_CAREER_CONNECTORS:
+    for known_company in all_native_connectors():
         known = known_company.lower()
         if q == known or q.startswith(known + " "):
             return known == c
     return True
 
 def search_native_company(company: str, query: str, location: str = "", limit: int = 20) -> list[dict]:
-    config = NATIVE_CAREER_CONNECTORS.get(company)
+    config = all_native_connectors().get(company)
     if not config:
         return []
     connector_type = config.get("type")

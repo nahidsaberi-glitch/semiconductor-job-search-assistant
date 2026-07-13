@@ -6,6 +6,7 @@ from export.excel import to_excel_bytes
 from job_sources.adzuna import search_adzuna, normalize_adzuna_job
 from job_sources.queries import build_queries, make_search_links, make_google_site_search_links
 from career_connectors.native import search_native_company, companies_with_native_connectors, should_search_company_query
+from career_connectors.user_companies import save_user_company_url, load_user_company_connectors
 from resume.parser import extract_resume_text
 from resume.scorer import add_scores, has_excluded_keywords, is_bay_area
 from resume.smart_apply import (
@@ -279,6 +280,9 @@ def matches_selected_company(job: dict, selected_companies: list[str]) -> bool:
         for alias in aliases
     )
 
+USER_COMPANY_CONNECTORS = load_user_company_connectors()
+ALL_COMPANY_OPTIONS = sorted(set(TARGET_COMPANIES) | set(USER_COMPANY_CONNECTORS))
+
 st.set_page_config(page_title="Semiconductor Career Assistant", page_icon="🔎", layout="wide")
 
 st.title("🔎 Semiconductor Career Assistant")
@@ -302,15 +306,47 @@ with st.sidebar:
         ]
     )
 
+    default_companies = [
+        "Intel", "AMD", "NVIDIA", "Apple", "KLA", "Applied Materials",
+        "Lam Research", "SiTime", "Micron", "Texas Instruments",
+        "Advantest", "Teradyne", "Cadence", "Synopsys", "Keysight"
+    ]
+    default_companies = [c for c in default_companies if c in ALL_COMPANY_OPTIONS]
+
     selected_companies = st.multiselect(
         "Target companies",
-        options=TARGET_COMPANIES,
-        default=[
-            "Intel", "AMD", "NVIDIA", "Apple", "KLA", "Applied Materials",
-            "Lam Research", "SiTime", "Micron", "Texas Instruments",
-            "Advantest", "Teradyne", "Cadence", "Synopsys", "Keysight"
-        ]
+        options=ALL_COMPANY_OPTIONS,
+        default=default_companies,
+        key="target_companies",
     )
+
+    with st.expander("Add a company career URL"):
+        company_career_url = st.text_input(
+            "Company career-page URL",
+            placeholder="https://company.com/careers",
+            help=(
+                "Paste the official career page. The app detects Workday, "
+                "Greenhouse, or Lever when possible; otherwise it adds the "
+                "official page as a direct search link."
+            ),
+            key="new_company_career_url",
+        )
+        if st.button("Add to direct search", key="add_company_url"):
+            try:
+                added_name, added_config = save_user_company_url(company_career_url)
+                current_selection = list(st.session_state.get("target_companies", []))
+                if added_name not in current_selection:
+                    current_selection.append(added_name)
+                st.session_state["target_companies"] = current_selection
+                st.success(f"Added {added_name} to direct company search.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+        if USER_COMPANY_CONNECTORS:
+            st.caption(
+                "Added companies: " + ", ".join(sorted(USER_COMPANY_CONNECTORS))
+            )
 
     custom_keywords = st.text_area(
         "Custom keywords",
