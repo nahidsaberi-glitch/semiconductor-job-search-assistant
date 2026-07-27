@@ -103,10 +103,15 @@ def _results_column_config() -> dict:
     return {
         "final_score": st.column_config.NumberColumn("Score", help="Normalized score; top result is 100."),
         "status": st.column_config.SelectboxColumn("Status", options=STATUSES, required=True),
-        "is_new_today": st.column_config.TextColumn("New today"),
+        "is_new_today": st.column_config.TextColumn("New today", width="small"),
+        "company": st.column_config.TextColumn("Company", width="medium"),
+        "location": st.column_config.TextColumn("Location", width="medium"),
+        "work_mode": st.column_config.TextColumn("Work mode", width="small"),
+        "bay_area_match": st.column_config.TextColumn("Bay Area", width="small"),
+        "source": st.column_config.TextColumn("Source", width="medium"),
         "raw_score": st.column_config.NumberColumn("Raw score", help="Unnormalized score used for sorting."),
         "role_relevance_adjustment": st.column_config.NumberColumn("Role relevance"),
-        "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
+        "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply", width="small"),
         "title": st.column_config.TextColumn("Title", width="large"),
         "matched_keywords": st.column_config.TextColumn("Matched keywords", width="medium"),
         "score_explanation": st.column_config.TextColumn("Why this score", width="large"),
@@ -205,8 +210,8 @@ def _combine_current_and_tracked(current: pd.DataFrame) -> pd.DataFrame:
 
 
 def _columns(df: pd.DataFrame, advanced: bool) -> list[str]:
-    basic = ["final_score","status","is_new_today","company","title","location","work_mode","bay_area_match","source","matched_keywords","apply"]
-    detailed = ["final_score","raw_score","base_match_score","company_boost","preference_bonus","role_relevance_adjustment","source","status","is_new_today","title","company","location","work_mode","bay_area_match","source_query","matched_keywords","missing_keywords","score_explanation","apply","notes","job_id"]
+    basic = ["final_score","status","is_new_today","company","title","location","apply","work_mode","bay_area_match","source","matched_keywords"]
+    detailed = ["final_score","raw_score","base_match_score","company_boost","preference_bonus","role_relevance_adjustment","status","is_new_today","company","title","location","apply","work_mode","bay_area_match","source","source_query","matched_keywords","missing_keywords","score_explanation","notes","job_id"]
     return [c for c in (detailed if advanced else basic) if c in df.columns]
 
 
@@ -715,7 +720,7 @@ with tab4:
             hide_index=True,
             column_config={
                 "status": st.column_config.SelectboxColumn("Status", options=STATUSES, required=True),
-                "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply"),
+                "apply": st.column_config.LinkColumn("Apply", display_text="🔗 Apply", width="small"),
             },
             disabled=[c for c in tracker_display_cols if c != "status"],
             key="tracker_results_editor",
