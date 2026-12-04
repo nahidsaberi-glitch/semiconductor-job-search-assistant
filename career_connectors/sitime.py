@@ -3,10 +3,26 @@ from __future__ import annotations
 import re
 import requests
 
+from utils.fetch_cache import cache_get, cache_set, make_key
+
 
 def _strip_html(text: str) -> str:
     text = re.sub(r"<[^>]+>", " ", text or "")
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _fetch_page(url: str) -> str:
+    # The listings page has no query/location params -- the same page is
+    # scraped and filtered locally below regardless of what was searched.
+    cache_key = make_key("sitime_page", url)
+    html = cache_get(cache_key)
+    if html is not None:
+        return html
+    r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+    r.raise_for_status()
+    html = r.text
+    cache_set(cache_key, html)
+    return html
 
 
 def search_sitime(company: str, config: dict, query: str, location: str = "", limit: int = 20) -> list[dict]:
@@ -16,9 +32,7 @@ def search_sitime(company: str, config: dict, query: str, location: str = "", li
     If SiTime changes the page, this function safely returns no results instead of crashing.
     """
     url = config.get("url", "https://www.sitime.com/job-listings")
-    r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
-    r.raise_for_status()
-    html = r.text
+    html = _fetch_page(url)
 
     # First try JSON-ish embedded records.
     candidates = []
@@ -58,6 +72,7 @@ def search_sitime(company: str, config: dict, query: str, location: str = "", li
             "description": "SiTime public job listing. Open the apply link for the full description.",
             "apply_link": link,
             "created": "",
+        "date_posted": "",
             "salary_min": "",
             "salary_max": "",
         })

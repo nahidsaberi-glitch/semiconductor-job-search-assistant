@@ -6,4 +6,8 @@ __pycache__/
 .streamlit/secrets.toml
 .DS_Store
 .vscode/
-.idea/
+.idea/salary_enrichment_cache.json
+salary_enrichment_cache.tmp
+data/fetch_cache.json
+data/ai_usage_records.json
+data/personal_calendar.json

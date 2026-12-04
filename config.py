@@ -1,3 +1,17 @@
+# LLM provider config for the AI-assisted cover letter path (Smart Apply's
+# "Build AI Package — Gemini" button; see services/llm/). Kept as plain
+# constants here, not scattered through the app, so switching providers or
+# models later is a one-line change plus a new services/llm/<provider>.py
+# file -- never a change to the services that consume an LLMProvider.
+#
+# gemini-3.6-flash chosen 2026-08: current stable/GA Flash model (not
+# preview), supports structured JSON output, free-tier accessible via
+# Google AI Studio. Revisit this value as Gemini's model lineup changes --
+# check https://ai.google.dev/gemini-api/docs/models for the current
+# recommended stable Flash model before assuming this is still it.
+LLM_PROVIDER = "gemini"
+LLM_MODEL = "gemini-3.6-flash"
+
 TARGET_COMPANIES = [
     "Intel", "AMD", "NVIDIA", "Apple", "Qualcomm", "Broadcom", "Marvell", "Cisco",
     "Micron", "Western Digital", "Seagate",
@@ -8,7 +22,30 @@ TARGET_COMPANIES = [
     "Advantest", "Teradyne", "Keysight",
     "Cadence", "Synopsys",
     "SiTime", "Bosch",
-    "Astera Labs", "Ayar Labs", "Rambus"
+    "Astera Labs", "Ayar Labs", "Rambus",
+    "Altera", "Etched", "Zoox",
+    # Added 2026-12 from companies applied to.
+    "Solidigm", "Nokia", "Onto Innovation", "OpenAI", "Annapurna Labs",
+    "AmberSemi", "Architect Labs", "Omni Design Technologies", "OpenLight",
+    "ScaleFlux", "Southchip Semiconductor", "Headway Technologies",
+    "Vector Atomic", "Avaya", "Eaton", "Exponent", "Conversion",
+]
+
+# A separate, user-curated priority list, distinct from TARGET_COMPANIES.
+# Selectable as its own "Green companies" source in the UI so it can be
+# searched independently of the default company list -- see app.py's
+# `sources` handling. Only company identity is kept here; nothing else from
+# the personal list this was built from is relevant to job search and isn't
+# stored.
+GREEN_COMPANIES = [
+    "ROHM Semiconductor", "MediaTek", "SK hynix", "Faraday Technology",
+    "Silicon Motion", "Achronix", "Syntiant",
+    "femtoAI", "Multibeam",
+    "Sumitomo Electric Device Innovations", "Socionext",
+    "ASE Technology", "Phison", "Winbond", "Realtek",
+    "Airoha Technology", "Parade Technologies",
+    "Richtek", "UMC", "Sony Semiconductor Solutions",
+    "Kioxia", "Renesas",
 ]
 
 CAREER_PATHS = {
@@ -87,20 +124,24 @@ CAREER_PATH_ROLE_QUERIES = {
     "Yield Engineering": ["yield engineer", "yield analysis engineer", "product yield engineer"],
 }
 
-COMPANY_BOOSTS = {
-    "intel": 20, "sitime": 18, "kla": 18, "advantest": 18,
-    "amd": 16, "samsung": 15, "applied materials": 15, "teradyne": 15,
-    "cisco": 12, "marvell": 12, "broadcom": 12, "qualcomm": 12,
-    "lam research": 12, "micron": 12, "texas instruments": 12,
-    "analog devices": 12, "skyworks": 12, "qorvo": 12, "onsemi": 12,
-    "nxp": 12, "infineon": 12, "globalfoundries": 12,
-    "tower semiconductor": 12, "tsmc": 15, "western digital": 10,
-    "seagate": 10, "astera labs": 10, "ayar labs": 10, "rambus": 10,
-    "bosch": 10, "keysight": 10, "nvidia": 10, "apple": 10,
-    "cadence": 10, "synopsys": 10, "asml": 12,
-}
-
 CAREER_SITE_URLS = {
+    "Solidigm": "https://www.solidigm.com/careers.html",
+    "Nokia": "https://www.nokia.com/careers/",
+    "Onto Innovation": "https://ontoinnovation.com/careers/",
+    "OpenAI": "https://openai.com/careers/",
+    "Annapurna Labs": "https://www.amazon.jobs/en/teams/annapurna-labs",
+    "AmberSemi": "https://www.ambersemi.com/",
+    "Architect Labs": "https://jobs.ashbyhq.com/architect",
+    "Omni Design Technologies": "https://jobs.lever.co/omnidesigntech",
+    "OpenLight": "https://openlightphotonics.com/careers",
+    "ScaleFlux": "https://scaleflux.com/careers/",
+    "Southchip Semiconductor": "https://www.southchip.com/",
+    "Headway Technologies": "https://www.headway.com/",
+    "Vector Atomic": "https://www.vectoratomic.com/",
+    "Avaya": "https://www.avaya.com/en/about-avaya/careers/",
+    "Eaton": "https://www.eaton.com/us/en-us/company/careers.html",
+    "Exponent": "https://careers-exponent.icims.com/",
+    "Conversion": "https://jobs.ashbyhq.com/conversion",
     "Intel": "https://jobs.intel.com/",
     "AMD": "https://careers.amd.com/",
     "NVIDIA": "https://www.nvidia.com/en-us/about-nvidia/careers/",
@@ -136,6 +177,25 @@ CAREER_SITE_URLS = {
     "Astera Labs": "https://www.asteralabs.com/careers/",
     "Ayar Labs": "https://www.ayar.com/careers/",
     "Rambus": "https://www.rambus.com/careers/",
+    "Altera": "https://altera.com/careers",
+    "Etched": "https://job-boards.greenhouse.io/etchedai",
+    "Zoox": "https://jobs.lever.co/zoox",
+}
+
+# Adzuna's own industry taxonomy (returned per-posting as job.category.label).
+# Postings in these categories get a small ranking penalty rather than being
+# hidden outright -- a literal keyword hit from the wrong industry (a
+# hospital's "CT Scanning" role matching "scan", a grocery clerk's "(Scan)"
+# duty) stays visible but sorts below genuinely relevant postings, without
+# hardcoding any specific company name. Adjust this list, not the scoring
+# code, if this app is ever repointed at a different job vertical.
+ADZUNA_LOW_RELEVANCE_CATEGORIES = {
+    "healthcare & nursing jobs", "retail jobs", "hospitality & catering jobs",
+    "travel jobs", "charity & voluntary jobs", "teaching jobs",
+    "social work jobs", "domestic help & cleaning jobs",
+    "beauty & wellbeing jobs", "property jobs", "legal jobs",
+    "creative & design jobs", "pr, advertising & marketing jobs",
+    "sales jobs", "consultancy jobs", "graduate jobs",
 }
 
 BAY_AREA_TERMS = [
@@ -149,6 +209,40 @@ BAY_AREA_TERMS = [
 # Workday/SiTime connectors retrieve jobs directly when a stable public feed is available.
 # direct_career_site connectors open the company's official careers/search page directly.
 NATIVE_CAREER_CONNECTORS = {
+    # --- Added 2026-12 ---
+    "OpenAI": {"type": "ashby", "board": "openai", "site_url": "https://jobs.ashbyhq.com/openai"},
+    "Architect Labs": {"type": "ashby", "board": "architect", "site_url": "https://jobs.ashbyhq.com/architect"},
+    "Conversion": {"type": "ashby", "board": "conversion", "site_url": "https://jobs.ashbyhq.com/conversion"},
+    "Omni Design Technologies": {"type": "lever", "account": "omnidesigntech", "site_url": "https://jobs.lever.co/omnidesigntech"},
+    "Annapurna Labs": {
+        "type": "amazon_jobs",
+        "base_query": "Annapurna Labs",
+        "business_category": "annapurna",
+        "employer_contains": "annapurna",
+        "site_url": "https://www.amazon.jobs/en/teams/annapurna-labs",
+    },
+    "Nokia": {
+        # Nokia's careers site runs on Oracle Recruiting Cloud (includes the
+        # former Infinera fab in Sunnyvale).
+        "type": "oracle_hcm",
+        "base_url": "https://fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com",
+        "site_number": "CX_1",
+        "job_url_template": "https://fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/{id}",
+        "site_url": "https://www.nokia.com/careers/",
+    },
+    # No public job feed found for these; their Bay Area postings come from
+    # Adzuna, limited to the company's own employer name.
+    "Solidigm": {"type": "adzuna_company", "adzuna_phrase": "Solidigm", "employer_names": ["Solidigm"], "site_url": "https://www.solidigm.com/careers.html"},
+    "Onto Innovation": {"type": "adzuna_company", "adzuna_phrase": "Onto Innovation", "employer_names": ["Onto Innovation"], "site_url": "https://ontoinnovation.com/careers/"},
+    "OpenLight": {"type": "adzuna_company", "adzuna_phrase": "OpenLight", "employer_names": ["OpenLight"], "site_url": "https://openlightphotonics.com/careers"},
+    "Headway Technologies": {"type": "adzuna_company", "adzuna_phrase": "Headway Technologies", "employer_names": ["Headway Technologies"], "site_url": "https://www.headway.com/"},
+    "Vector Atomic": {"type": "adzuna_company", "adzuna_phrase": "Vector Atomic", "employer_names": ["Vector Atomic"], "site_url": "https://www.vectoratomic.com/"},
+    "Eaton": {"type": "adzuna_company", "adzuna_phrase": "Eaton", "employer_names": ["Eaton Corporation", "Eaton Corp"], "site_url": "https://www.eaton.com/us/en-us/company/careers.html"},
+    "Exponent": {"type": "adzuna_company", "adzuna_phrase": "Exponent", "employer_names": ["Exponent Inc", "Exponent, Inc"], "site_url": "https://careers-exponent.icims.com/"},
+    "AmberSemi": {"type": "adzuna_company", "adzuna_phrase": "AmberSemi", "employer_names": ["AmberSemi", "Amber Semiconductor"], "site_url": "https://www.ambersemi.com/"},
+    "ScaleFlux": {"type": "adzuna_company", "adzuna_phrase": "ScaleFlux", "employer_names": ["ScaleFlux"], "site_url": "https://scaleflux.com/careers/"},
+    "Southchip Semiconductor": {"type": "adzuna_company", "adzuna_phrase": "Southchip", "employer_names": ["Southchip"], "site_url": "https://www.southchip.com/"},
+    "Avaya": {"type": "adzuna_company", "adzuna_phrase": "Avaya", "employer_names": ["Avaya"], "site_url": "https://www.avaya.com/en/about-avaya/careers/"},
     "Intel": {
         "type": "workday",
         "base_url": "https://intel.wd1.myworkdayjobs.com",
@@ -157,9 +251,10 @@ NATIVE_CAREER_CONNECTORS = {
         "site_url": "https://intel.wd1.myworkdayjobs.com/External",
     },
     "AMD": {
-        "type": "direct_career_site",
-        "site_url": "https://careers.amd.com/",
-        "search_url_template": "https://careers.amd.com/careers-home/jobs?keywords={query}",
+        # careers.amd.com is a Jibe site with a public JSON job feed.
+        "type": "jibe",
+        "base_url": "https://careers.amd.com",
+        "site_url": "https://careers.amd.com/careers-home/jobs",
     },
     "NVIDIA": {
         "type": "workday",
@@ -168,21 +263,13 @@ NATIVE_CAREER_CONNECTORS = {
         "site": "NVIDIAExternalCareerSite",
         "site_url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite",
     },
-    "Apple": {
-        "type": "direct_career_site",
-        "site_url": "https://jobs.apple.com/",
-        "search_url_template": "https://jobs.apple.com/en-us/search?search={query}&location=united-states-USA",
-    },
+    "Apple": {"type": "apple", "site_url": "https://jobs.apple.com/"},
     "Qualcomm": {
         "type": "direct_career_site",
         "site_url": "https://careers.qualcomm.com/",
         "search_url_template": "https://careers.qualcomm.com/careers?query={query}",
     },
-    "Broadcom": {
-        "type": "direct_career_site",
-        "site_url": "https://careers.broadcom.com/",
-        "search_url_template": "https://careers.broadcom.com/jobs/search?query={query}",
-    },
+    "Broadcom": {"type": "workday", "base_url": "https://broadcom.wd1.myworkdayjobs.com", "tenant": "broadcom", "site": "External_Career", "site_url": "https://broadcom.wd1.myworkdayjobs.com/External_Career"},
     "Marvell": {
         "type": "workday",
         "base_url": "https://marvell.wd1.myworkdayjobs.com",
@@ -214,16 +301,8 @@ NATIVE_CAREER_CONNECTORS = {
         "site_url": "https://careers.seagate.com/",
         "search_url_template": "https://careers.seagate.com/search/?q={query}",
     },
-    "Texas Instruments": {
-        "type": "direct_career_site",
-        "site_url": "https://careers.ti.com/",
-        "search_url_template": "https://careers.ti.com/search-jobs/{query}/",
-    },
-    "Analog Devices": {
-        "type": "direct_career_site",
-        "site_url": "https://careers.analog.com/",
-        "search_url_template": "https://careers.analog.com/en/search-jobs?keywords={query}",
-    },
+    "Texas Instruments": {"type": "oracle_hcm", "base_url": "https://edbz.fa.us2.oraclecloud.com", "site_number": "CX", "job_url_template": "https://careers.ti.com/en/sites/CX/job/{id}", "site_url": "https://careers.ti.com/"},
+    "Analog Devices": {"type": "workday", "base_url": "https://analogdevices.wd1.myworkdayjobs.com", "tenant": "analogdevices", "site": "External", "site_url": "https://analogdevices.wd1.myworkdayjobs.com/External"},
     "Skyworks Solutions": {
         "type": "direct_career_site",
         "site_url": "https://careers.skyworksinc.com/",
@@ -238,11 +317,7 @@ NATIVE_CAREER_CONNECTORS = {
         "type": "direct_career_site",
         "site_url": "https://www.nxp.com/company/about-nxp/careers",
     },
-    "onsemi": {
-        "type": "direct_career_site",
-        "site_url": "https://www.onsemi.com/company/careers",
-        "search_url_template": "https://www.onsemi.com/careers/job-search?keyword={query}",
-    },
+    "onsemi": {"type": "oracle_hcm", "base_url": "https://hctz.fa.us2.oraclecloud.com", "site_number": "CX_1001", "job_url_template": "https://hctz.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/job/{id}", "site_url": "https://www.onsemi.com/careers"},
     "Infineon": {
         "type": "direct_career_site",
         "site_url": "https://www.infineon.com/careers",
@@ -291,10 +366,7 @@ NATIVE_CAREER_CONNECTORS = {
         "type": "direct_career_site",
         "site_url": "https://www.advantest.com/careers/",
     },
-    "Teradyne": {
-        "type": "direct_career_site",
-        "site_url": "https://www.teradyne.com/careers/",
-    },
+    "Teradyne": {"type": "successfactors_classic", "host": "jobs.teradyne.com", "site_url": "https://jobs.teradyne.com/"},
     "Keysight": {
         "type": "direct_career_site",
         "site_url": "https://jobs.keysight.com/",
@@ -307,23 +379,18 @@ NATIVE_CAREER_CONNECTORS = {
         "site": "External_Careers",
         "site_url": "https://cadence.wd1.myworkdayjobs.com/External_Careers",
     },
-    "Synopsys": {
-        "type": "direct_career_site",
-        "site_url": "https://careers.synopsys.com/",
-        "search_url_template": "https://careers.synopsys.com/search-jobs/{query}",
-    },
+    "Synopsys": {"type": "radancy", "base_url": "https://careers.synopsys.com", "site_url": "https://careers.synopsys.com/"},
     "SiTime": {
-        "type": "sitime_site",
-        "url": "https://www.sitime.com/job-listings",
+        # sitime.com/job-listings now redirects to this Greenhouse board.
+        "type": "greenhouse",
+        "board_token": "sitimecorporation",
+        "site_url": "https://job-boards.greenhouse.io/sitimecorporation",
     },
-    "Bosch": {
-        "type": "direct_career_site",
-        "site_url": "https://www.bosch.com/careers/",
-        "search_url_template": "https://www.bosch.com/careers/job-offers/?query={query}",
-    },
+    "Bosch": {"type": "smartrecruiters", "company_id": "BoschGroup", "site_url": "https://www.bosch.com/careers/"},
     "Astera Labs": {
-        "type": "direct_career_site",
-        "site_url": "https://www.asteralabs.com/careers/",
+        "type": "greenhouse",
+        "board_token": "asteralabs",
+        "site_url": "https://job-boards.greenhouse.io/asteralabs",
     },
     "Ayar Labs": {
         "type": "direct_career_site",
@@ -333,4 +400,102 @@ NATIVE_CAREER_CONNECTORS = {
         "type": "direct_career_site",
         "site_url": "https://www.rambus.com/careers/",
     },
+    "Altera": {
+        "type": "workday",
+        "base_url": "https://altera.wd1.myworkdayjobs.com",
+        "tenant": "altera",
+        "site": "Altera",
+        "site_url": "https://altera.wd1.myworkdayjobs.com/Altera",
+    },
+    "Etched": {
+        # Etched moved to Ashby; its old Greenhouse board only has a few
+        # stale postings.
+        "type": "ashby",
+        "board": "etched",
+        "site_url": "https://jobs.ashbyhq.com/etched",
+    },
+    "Zoox": {
+        "type": "lever",
+        "account": "zoox",
+        "site_url": "https://jobs.lever.co/zoox",
+    },
+
+    # -- Green companies (see GREEN_COMPANIES above) --
+    "MediaTek": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.mediatek.com/en",
+    },
+    "Silicon Motion": {
+        "type": "direct_career_site",
+        "site_url": "https://www.siliconmotion.com/company/careers/lists",
+    },
+    "ROHM Semiconductor": {
+        "type": "direct_career_site",
+        "site_url": "https://www.rohm.com/job-openings",
+    },
+    "SK hynix": {"type": "greenhouse", "board_token": "skhynixamerica", "site_url": "https://job-boards.greenhouse.io/skhynixamerica"},
+    "Faraday Technology": {
+        "type": "direct_career_site",
+        "site_url": "https://www.faraday-tech.com/en/main/job",
+    },
+    "Achronix": {
+        "type": "direct_career_site",
+        "site_url": "https://www.achronix.com/company/careers",
+    },
+    "Syntiant": {
+        "type": "direct_career_site",
+        "site_url": "https://www.syntiant.com/company/careers/",
+    },
+    "femtoAI": {
+        "type": "direct_career_site",
+        "site_url": "https://femto.zohorecruit.com/jobs/Careers",
+    },
+    "Multibeam": {
+        "type": "direct_career_site",
+        "site_url": "https://multibeamcorp.com/careers/",
+    },
+    "Sumitomo Electric Device Innovations": {
+        "type": "direct_career_site",
+        "site_url": "https://sumitomoelectric.com/open-positions/search?c=&r=United%20States&l=&q=",
+        "search_url_template": "https://sumitomoelectric.com/open-positions/search?c=&r=United%20States&l=&q={query}",
+    },
+    "Socionext": {
+        "type": "direct_career_site",
+        "site_url": "https://socionextus.com/about/career/",
+    },
+    "ASE Technology": {
+        "type": "direct_career_site",
+        "site_url": "https://ase.aseglobal.com/careers-us/",
+    },
+    "Phison": {
+        "type": "direct_career_site",
+        "site_url": "https://www.phisonenterprise.com/careers/",
+    },
+    "Winbond": {
+        "type": "direct_career_site",
+        "site_url": "https://careers.winbond.com/viewalljobs/",
+    },
+    "Realtek": {
+        "type": "direct_career_site",
+        "site_url": "https://recruit.realtek.com/Job/Search",
+    },
+    "Airoha Technology": {
+        "type": "direct_career_site",
+        "site_url": "https://www.airoha.com/recruit/jobs",
+    },
+    "Parade Technologies": {
+        "type": "direct_career_site",
+        "site_url": "https://www.paradetech.com/jobs/",
+    },
+    "Richtek": {
+        "type": "direct_career_site",
+        "site_url": "https://richtek.referrals.selectminds.com/?lang=en",
+    },
+    "UMC": {
+        "type": "direct_career_site",
+        "site_url": "https://www.umc.com/en/Html/careers",
+    },
+    "Sony Semiconductor Solutions": {"type": "workday", "base_url": "https://sonyglobal.wd1.myworkdayjobs.com", "tenant": "sonyglobal", "site": "SonyGlobalCareers", "site_url": "https://sonyglobal.wd1.myworkdayjobs.com/SonyGlobalCareers"},
+    "Kioxia": {"type": "smartrecruiters", "company_id": "Kioxia", "site_url": "https://americas.kioxia.com/en-us/careers.html"},
+    "Renesas": {"type": "smartrecruiters", "company_id": "RenesasElectronics", "site_url": "https://jobs.renesas.com/jobs"},
 }

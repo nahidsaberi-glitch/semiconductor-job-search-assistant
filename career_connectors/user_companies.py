@@ -5,8 +5,12 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
+import requests
+
 
 DATA_FILE = Path("data/user_companies.json")
+_REACHABILITY_TIMEOUT_SECONDS = 6.0
+_REACHABILITY_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; SemiconductorCareerAssistant/1.0)"}
 
 
 def _ensure_scheme(url: str) -> str:
@@ -29,6 +33,28 @@ def normalize_career_url(url: str) -> str:
         parsed.query,
         "",
     ))
+
+
+def _url_is_reachable(url: str) -> bool:
+    """Confirm the URL actually resolves to something live, not just that it
+    parses as a URL -- normalize_career_url alone would happily accept a
+    typo'd domain like "broadcom11.com" since that's syntactically valid.
+    """
+    try:
+        response = requests.head(
+            url, timeout=_REACHABILITY_TIMEOUT_SECONDS, allow_redirects=True, headers=_REACHABILITY_HEADERS,
+        )
+        if response.status_code < 400:
+            return True
+        # Some servers reject HEAD requests outright (405/403) even though
+        # the site is real -- fall back to a real GET before giving up.
+        response = requests.get(
+            url, timeout=_REACHABILITY_TIMEOUT_SECONDS, allow_redirects=True,
+            headers=_REACHABILITY_HEADERS, stream=True,
+        )
+        return response.status_code < 400
+    except requests.RequestException:
+        return False
 
 
 def _clean_company_name(value: str) -> str:
@@ -129,19 +155,54 @@ def load_user_company_connectors() -> dict[str, dict]:
         return {}
 
 
+def remove_user_company(name: str) -> None:
+    """Delete a user-added company career-site connector, if present."""
+    companies = load_user_company_connectors()
+    if name not in companies:
+        return
+    del companies[name]
+    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+    DATA_FILE.write_text(
+        json.dumps(companies, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def _host(url: str) -> str:
+    host = urlparse(str(url or "")).netloc.lower()
+    return host[4:] if host.startswith("www.") else host
+
+
 def save_user_company_url(url: str) -> tuple[str, dict]:
     normalized = normalize_career_url(url)
+    if not _url_is_reachable(normalized):
+        raise ValueError(
+            "Couldn't reach that URL -- double-check it for typos (e.g. the domain doesn't seem to exist)."
+        )
     name = company_name_from_url(normalized)
     config = connector_from_url(normalized)
+    new_host = _host(normalized)
 
     companies = load_user_company_connectors()
 
-    # Avoid silently overwriting a different company with the same inferred name.
-    base_name = name
-    suffix = 2
-    while name in companies and companies[name].get("site_url") != config.get("site_url"):
-        name = f"{base_name} {suffix}"
-        suffix += 1
+    # A career URL on the same domain as an already-saved entry is the same
+    # company even if the exact path/subdomain submitted differs slightly
+    # (e.g. "broadcom.com" then later "www.broadcom.com/careers") -- reuse
+    # that entry's name instead of creating a "Broadcom 2" duplicate.
+    existing_match = next(
+        (existing_name for existing_name, existing_config in companies.items()
+         if new_host and _host(existing_config.get("site_url")) == new_host),
+        None,
+    )
+    if existing_match:
+        name = existing_match
+    else:
+        # Avoid silently overwriting a different company with the same inferred name.
+        base_name = name
+        suffix = 2
+        while name in companies and companies[name].get("site_url") != config.get("site_url"):
+            name = f"{base_name} {suffix}"
+            suffix += 1
 
     companies[name] = config
     DATA_FILE.parent.mkdir(parents=True, exist_ok=True)

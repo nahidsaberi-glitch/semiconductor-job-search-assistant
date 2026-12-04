@@ -1,0 +1,17 @@
+Appearance-only update based on app(3).py.
+
+Changed:
+- Carbon-blue app title and Indeed-like font stack
+- Carbon-blue Search button with hover/pressed variation
+- Blue Apply button styling
+- Search-results table with soft outer corners, full horizontal and vertical grid lines, separated rows, hover state, and selected-row highlight
+- Sticky Smart Match panel styling beside the table
+
+Not changed:
+- Search queries or providers
+- Location or distance logic
+- Salary extraction
+- Parallelization or caching
+- Ranking
+- Smart Apply behavior
+- Tracker behavior

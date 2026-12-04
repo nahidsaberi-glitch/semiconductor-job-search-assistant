@@ -40,6 +40,7 @@ def search_direct_career_site(company: str, config: dict, query: str, location: 
         ),
         "apply_link": url,
         "created": "",
+        "date_posted": "",
         "salary_min": "",
         "salary_max": "",
         "result_type": "career_search_link",
