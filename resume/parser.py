@@ -6,7 +6,22 @@ def extract_resume_text(uploaded_file) -> str:
         return ""
 
     filename = uploaded_file.name.lower()
-    data = uploaded_file.read()
+    # Streamlit reruns the script whenever a checkbox is clicked. UploadedFile
+    # objects can therefore already have their cursor at the end. getvalue()
+    # returns the complete upload without consuming the cursor; the seek/read
+    # fallback keeps compatibility with ordinary file-like objects.
+    try:
+        data = uploaded_file.getvalue()
+    except AttributeError:
+        try:
+            uploaded_file.seek(0)
+        except Exception:
+            pass
+        data = uploaded_file.read()
+        try:
+            uploaded_file.seek(0)
+        except Exception:
+            pass
 
     if filename.endswith(".txt"):
         return data.decode("utf-8", errors="ignore")

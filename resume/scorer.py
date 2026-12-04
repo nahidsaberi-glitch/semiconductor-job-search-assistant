@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import re
 
-from config import CAREER_PATHS, COMPANY_BOOSTS, BAY_AREA_TERMS
+from config import CAREER_PATHS, BAY_AREA_TERMS
 from utils.text import clean_text, split_keywords
 
 
@@ -121,13 +121,6 @@ def keyword_score(resume_text: str, job_text: str, selected_paths: list[str], cu
     score = int(100 * len(matched) / max(1, len(matched) + len(missing)))
     return score, matched, missing
 
-
-def company_boost(company: str, title: str = "", description: str = ""):
-    text = clean_text(f"{company} {title} {description}")
-    for target, boost in COMPANY_BOOSTS.items():
-        if target in text:
-            return boost, target.title()
-    return 0, ""
 
 
 def work_mode_from_text(job_text: str) -> str:
@@ -405,7 +398,7 @@ def add_scores(
 ) -> dict:
     job_text = f"{job['title']} {job['company']} {job['location']} {job['description']}"
     base_score, matched, missing = keyword_score(resume_text, job_text, selected_paths, custom_keywords)
-    boost, boosted_company = company_boost(job["company"], job["title"], job["description"])
+    boost, boosted_company = 0, ""
     preference_bonus, score_reasons = _preference_adjustments(job, job_text, ranking_preferences)
     relevance_adjustment, relevance_reasons = _role_relevance_adjustment(job, job_text)
 
@@ -422,8 +415,6 @@ def add_scores(
 
     reason_parts = []
     reason_parts.append(f"Base resume/keyword match: {base_score}")
-    if boost:
-        reason_parts.append(f"+{boost} Company preference ({boosted_company})")
     reason_parts.extend(score_reasons)
     reason_parts.extend(relevance_reasons)
     reason_parts.append(f"Raw score before normalization: {raw_score}")
